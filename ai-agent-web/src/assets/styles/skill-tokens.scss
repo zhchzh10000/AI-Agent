@@ -1,0 +1,57 @@
+/**
+ * 技能中心统一设计变量（列表 / 创建 / 详情 / 使用 / 发布说明共用）
+ */
+.skill-center,
+.skill-detail,
+.skill-create,
+.skill-use-fill,
+.skill-publish-doc {
+  --skill-primary: #4f46e5;
+  --skill-primary-hover: #4338ca;
+  --skill-primary-muted: #eef2ff;
+  --skill-primary-border: #c7d2fe;
+
+  --skill-bg-page: #f8fafc;
+  --skill-bg-surface: #ffffff;
+  --skill-bg-subtle: #f1f5f9;
+  --skill-bg-muted: #f9fafb;
+
+  --skill-border: #e2e8f0;
+  --skill-border-light: #ebeef5;
+
+  --skill-text: #0f172a;
+  --skill-text-secondary: #475569;
+  --skill-text-muted: #94a3b8;
+
+  --skill-public: #2563eb;
+  --skill-public-bg: #dbeafe;
+  --skill-private: #64748b;
+  --skill-private-bg: #f1f5f9;
+  --skill-published: #16a34a;
+  --skill-published-bg: #dcfce7;
+
+  --skill-radius-sm: 6px;
+  --skill-radius-md: 10px;
+  --skill-radius-lg: 12px;
+
+  --skill-shadow-card: 0 1px 3px rgba(15, 23, 42, 0.06);
+  --skill-shadow-card-hover: 0 8px 24px rgba(15, 23, 42, 0.08);
+
+  --skill-space-page: 24px;
+  --skill-space-section: 16px;
+
+  /* 兼容 create/detail 既有 --sc-* 变量 */
+  --sc-primary: var(--skill-primary);
+  --sc-text: var(--skill-text);
+  --sc-text-secondary: var(--skill-text-muted);
+  --sc-border: var(--skill-border);
+  --sc-border-outer: var(--skill-border-light);
+  --sc-surface: var(--skill-bg-surface);
+  --sc-canvas: var(--skill-bg-subtle);
+  --sc-canvas-hover: #e8ecf1;
+  --sc-page-tint: var(--skill-bg-page);
+  --sc-radius: var(--skill-radius-sm);
+  --sc-radius-lg: var(--skill-radius-md);
+  --sc-radius-card: var(--skill-radius-lg);
+  --sc-shadow-card: var(--skill-shadow-card);
+}

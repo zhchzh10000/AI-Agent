@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.wanji.know.mapper.SessionExecutionAdmissionMapper">
+
+    <select id="lockSession" resultType="long">
+        select id
+        from ai_chat_session
+        where id = #{sessionId}
+        for update
+    </select>
+
+    <select id="countScheduledTasksBySession" resultType="int">
+        select count(*)
+        from ai_scheduled_task
+        where session_id = #{sessionId}
+          and state &lt;&gt; 'deleted'
+    </select>
+
+    <update id="abortStaleChatTasks">
+        update ai_chat_task
+        set status = 'aborted',
+            update_time = #{now}
+        where session_id = #{sessionId}
+          and status = 'running'
+          and create_time &lt; #{threshold}
+    </update>
+
+    <update id="abortStaleAgentRuns">
+        update ai_agent_run
+        set status = 'CANCELLED',
+            finished_at = #{now},
+            update_time = #{now},
+            error_message = coalesce(error_message, '运行超过最大执行时长，会话准入自动取消')
+        where session_id = #{sessionId}
+          and status in ('RUNNING', 'CANCELLING')
+          and coalesce(started_at, create_time) &lt; #{threshold}
+    </update>
+
+    <select id="countRunningChatTasks" resultType="int">
+        select count(*)
+        from ai_chat_task
+        where session_id = #{sessionId}
+          and status = 'running'
+    </select>
+
+    <select id="countRunningAgentRuns" resultType="int">
+        select count(*)
+        from ai_agent_run
+        where session_id = #{sessionId}
+          and status in ('RUNNING', 'CANCELLING')
+          and coalesce(started_at, create_time) &gt;= #{threshold}
+    </select>
+
+    <select id="countRunningScheduledRuns" resultType="int">
+        select count(*)
+        from ai_scheduled_task_run r
+        join ai_scheduled_task t on t.id = r.task_id
+        where t.session_id = #{sessionId}
+          and r.state = 'running'
+        <if test="excludeRunId != null">
+          and r.id &lt;&gt; #{excludeRunId}
+        </if>
+    </select>
+
+</mapper>

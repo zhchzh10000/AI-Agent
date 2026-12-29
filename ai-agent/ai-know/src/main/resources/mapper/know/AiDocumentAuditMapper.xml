@@ -1,0 +1,199 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.wanji.know.mapper.AiDocumentAuditMapper">
+
+    <!-- 审核记录列表：JOIN 文档、知识库，支持部门过滤 -->
+    <select id="selectAuditList" resultType="map">
+        SELECT a.id AS auditId, a.document_id AS documentId,
+               d.title AS documentTitle, d.doc_type AS docType,
+               d.knowledge_id AS knowledgeId,
+               (CASE WHEN (d.deleted = 0 OR d.deleted IS NULL) THEN d.status ELSE 'deleted' END) AS documentStatus,
+               (CASE WHEN p.id IS NOT NULL THEN CONCAT(IFNULL(p.name, ''), ' / ', IFNULL(k.name, '')) ELSE IFNULL(k.name, '') END) AS knowledgeName,
+               a.operation, a.applicant_id AS applicantId, a.applicant_name AS applicantName,
+               a.auditor_id AS auditorId, a.auditor_name AS auditorName,
+               a.result, a.comment AS comment, a.score AS score, a.audit_time AS auditTime, a.create_time AS createTime
+        FROM ai_document_audit a
+        LEFT JOIN ai_documents d ON a.document_id = d.id
+        LEFT JOIN ai_knowledge k ON d.knowledge_id = k.id AND k.deleted = 0
+        LEFT JOIN ai_knowledge p ON k.parent_id = p.id AND p.deleted = 0
+        <where>
+            <if test="documentTitle != null and documentTitle != ''">
+                AND d.title LIKE CONCAT('%', #{documentTitle}, '%')
+            </if>
+            <if test="applicant != null and applicant != ''">
+                AND (a.applicant_id LIKE CONCAT('%', #{applicant}, '%') OR a.applicant_name LIKE CONCAT('%', #{applicant}, '%'))
+            </if>
+            <if test="auditor != null and auditor != ''">
+                AND (a.auditor_id LIKE CONCAT('%', #{auditor}, '%') OR a.auditor_name LIKE CONCAT('%', #{auditor}, '%'))
+            </if>
+            <if test="result != null and result != ''">
+                AND a.result = #{result}
+            </if>
+            <if test="startDate != null and startDate != ''">
+                AND a.audit_time &gt;= CONCAT(#{startDate}, ' 00:00:00')
+            </if>
+            <if test="endDate != null and endDate != ''">
+                AND a.audit_time &lt;= CONCAT(#{endDate}, ' 23:59:59')
+            </if>
+            <if test="applicantId != null and applicantId != ''">
+                AND a.applicant_id = #{applicantId}
+            </if>
+            <if test="deptIds != null and deptIds.size() > 0">
+                AND k.dept_id IN
+                <foreach collection="deptIds" item="id" open="(" separator="," close=")">
+                    #{id}
+                </foreach>
+            </if>
+        </where>
+        ORDER BY a.audit_time DESC
+    </select>
+
+    <!--
+      重新提交：必须 INSERT 新记录，禁止 UPDATE 历史记录。
+      知识库文档的审核状态与 ai_document_audit 中该文档最新的审核记录关联。
+    -->
+    <insert id="insertAuditRecord" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO ai_document_audit (document_id, operation, applicant_id, applicant_name, auditor_id, auditor_name, result, comment, audit_time)
+        VALUES (#{documentId}, #{operation}, #{applicantId}, #{applicantName}, #{auditorId}, #{auditorName}, #{result}, #{comment}, #{auditTime})
+    </insert>
+
+    <!--
+      撤回待审核：仅更新该文档【最新】的一条 pending 记录，禁止批量修改历史记录。
+      因同一文档可能有多条 pending（如：submit→reject→resubmit 后，最早的 submit 记录仍是 pending），
+      若用 document_id+result 匹配会误改多条，导致出现"两条一样"的审核记录。
+    -->
+    <update id="updatePendingToWithdrawn">
+        UPDATE ai_document_audit
+        SET operation = 'withdraw', result = 'withdrawn', comment = '创建人撤回待审核文档', audit_time = NOW()
+        WHERE id = (
+            SELECT id FROM (
+                SELECT id FROM ai_document_audit
+                WHERE document_id = #{documentId} AND result = 'pending'
+                ORDER BY id DESC
+                LIMIT 1
+            ) tmp
+        )
+    </update>
+
+    <!-- 查询该文档最新一条待审核记录 -->
+    <select id="selectLatestPendingByDocumentId" resultType="com.wanji.know.domain.AiDocumentAudit">
+        SELECT id, document_id, operation, applicant_id, applicant_name, auditor_id, auditor_name, result, comment, content_snapshot, audit_time, create_time
+        FROM ai_document_audit
+        WHERE document_id = #{documentId} AND result = 'pending'
+        ORDER BY id DESC
+        LIMIT 1
+    </select>
+
+    <!-- 审核通过/驳回：仅更新该文档最新 pending 记录为 pass/reject -->
+    <update id="updatePendingToResult">
+        UPDATE ai_document_audit
+        SET operation = 'approve',
+            result = #{result},
+            comment = #{comment},
+            score = #{score},
+            auditor_id = #{auditorId},
+            auditor_name = #{auditorName},
+            audit_time = NOW()
+        WHERE id = (
+            SELECT id FROM (
+                SELECT id FROM ai_document_audit
+                WHERE document_id = #{documentId} AND result = 'pending'
+                ORDER BY id DESC
+                LIMIT 1
+            ) tmp
+        )
+    </update>
+
+    <!-- 重新提交：将最新 reject/withdrawn 记录更新为 pending -->
+    <update id="updateRejectedOrWithdrawnToPending">
+        UPDATE ai_document_audit
+        SET operation = 'resubmit', result = 'pending',
+            applicant_id = #{applicantId},
+            applicant_name = #{applicantName},
+            comment = #{comment},
+            audit_time = NOW()
+        WHERE id = (
+            SELECT id FROM (
+                SELECT id FROM ai_document_audit
+                WHERE document_id = #{documentId} AND result IN ('reject', 'withdrawn')
+                ORDER BY id DESC
+                LIMIT 1
+            ) tmp
+        )
+    </update>
+
+    <!-- 查询该文档最新一条 reject/withdrawn 记录 -->
+    <select id="selectLatestRejectedOrWithdrawnByDocumentId" resultType="com.wanji.know.domain.AiDocumentAudit">
+        SELECT id, document_id, operation, applicant_id, applicant_name, auditor_id, auditor_name, result, comment, content_snapshot, audit_time, create_time
+        FROM ai_document_audit
+        WHERE document_id = #{documentId} AND result IN ('reject', 'withdrawn')
+        ORDER BY id DESC
+        LIMIT 1
+    </select>
+
+    <!-- 查询该文档最新一条驳回记录 -->
+    <select id="selectLatestRejectByDocumentId" resultType="com.wanji.know.domain.AiDocumentAudit">
+        SELECT id, document_id, operation, applicant_id, applicant_name, auditor_id, auditor_name, result, comment, content_snapshot, audit_time, create_time
+        FROM ai_document_audit
+        WHERE document_id = #{documentId} AND result = 'reject'
+        ORDER BY id DESC
+        LIMIT 1
+    </select>
+
+    <!-- 批量查询：存在待审核记录的文档 ID -->
+    <select id="selectDocumentIdsWithPendingAudit" resultType="long">
+        SELECT DISTINCT document_id FROM ai_document_audit
+        WHERE document_id IN
+        <foreach collection="documentIds" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+        AND result = 'pending'
+    </select>
+
+    <!-- 批量查询：每文档最新一条待审核记录（applicant 匹配、operation 为 edit/delete） -->
+    <!-- 兼容 MySQL 5.7：使用 GROUP BY + MAX(id) 替代 ROW_NUMBER() -->
+    <select id="selectPendingAuditByDocumentIdsAndApplicant" resultType="map">
+        SELECT a.document_id AS documentId, a.operation
+        FROM ai_document_audit a
+        INNER JOIN (
+            SELECT document_id, MAX(id) AS max_id
+            FROM ai_document_audit
+            WHERE document_id IN
+            <foreach collection="documentIds" item="id" open="(" separator="," close=")">
+                #{id}
+            </foreach>
+            AND result = 'pending'
+            AND applicant_id = #{applicantId}
+            AND operation IN ('edit', 'delete')
+            GROUP BY document_id
+        ) t ON a.document_id = t.document_id AND a.id = t.max_id
+        WHERE a.document_id IN
+        <foreach collection="documentIds" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+        AND a.result = 'pending'
+        AND a.applicant_id = #{applicantId}
+        AND a.operation IN ('edit', 'delete')
+    </select>
+
+    <!-- 将最新 reject/withdrawn 记录更新为指定 operation、result=pending -->
+    <update id="updateRejectedOrWithdrawnToOperation">
+        UPDATE ai_document_audit
+        SET operation = #{operation}, result = 'pending',
+            applicant_id = #{applicantId},
+            applicant_name = #{applicantName},
+            comment = #{comment},
+            audit_time = NOW()
+            <if test="contentSnapshot != null">
+            , content_snapshot = #{contentSnapshot}
+            </if>
+        WHERE id = (
+            SELECT id FROM (
+                SELECT id FROM ai_document_audit
+                WHERE document_id = #{documentId} AND result IN ('reject', 'withdrawn')
+                ORDER BY id DESC
+                LIMIT 1
+            ) tmp
+        )
+    </update>
+</mapper>

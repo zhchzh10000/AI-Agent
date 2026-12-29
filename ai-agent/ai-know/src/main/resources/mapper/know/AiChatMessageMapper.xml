@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.wanji.know.mapper.AiChatMessageMapper">
+
+    <resultMap type="com.wanji.know.domain.AiChatMessage" id="AiChatMessageResult">
+        <result property="id" column="id" />
+        <result property="sessionId" column="session_id" />
+        <result property="role" column="role" />
+        <result property="content" column="content" />
+        <result property="messageOrder" column="message_order" />
+        <result property="documentIds" column="document_ids" />
+        <result property="referencesJson" column="references_json" />
+        <result property="attachmentSummaryJson" column="attachment_summary_json" />
+        <result property="contextUsageJson" column="context_usage_json" />
+        <result property="sentenceRefsJson" column="sentence_refs_json" />
+        <result property="usedWebSearch" column="used_web_search" />
+        <result property="chatModelName" column="chat_model_name" />
+        <result property="webSearchEngine" column="web_search_engine" />
+        <result property="boundKnowledgeParents" column="bound_knowledge_parents" />
+        <result property="selectedKnowledgeIds" column="selected_knowledge_ids" />
+        <result property="requestSource" column="request_source" />
+        <result property="createBy" column="create_by" />
+        <result property="createTime" column="create_time" />
+        <result property="updateBy" column="update_by" />
+        <result property="updateTime" column="update_time" />
+    </resultMap>
+
+    <select id="selectMessagesBySessionId" parameterType="Long" resultMap="AiChatMessageResult">
+        select id, session_id, role, content, message_order, document_ids, references_json, attachment_summary_json, context_usage_json, sentence_refs_json, used_web_search, chat_model_name, web_search_engine, bound_knowledge_parents, selected_knowledge_ids, request_source, create_by, create_time, update_by, update_time
+        from ai_chat_message
+        where session_id = #{sessionId}
+        order by message_order asc
+    </select>
+
+    <!-- 分页：beforeMessageOrder 为空取最新 limit 条；否则取 message_order < beforeMessageOrder 的 limit 条，均按 asc 返回 -->
+    <select id="selectMessagesBySessionIdPage" resultMap="AiChatMessageResult">
+        select * from (
+            select id, session_id, role, content, message_order, document_ids, references_json, attachment_summary_json, context_usage_json, sentence_refs_json, used_web_search, chat_model_name, web_search_engine, bound_knowledge_parents, selected_knowledge_ids, request_source, create_by, create_time, update_by, update_time
+            from ai_chat_message
+            where session_id = #{sessionId}
+            <if test="beforeMessageOrder != null">
+                and message_order &lt; #{beforeMessageOrder}
+            </if>
+            order by message_order desc
+            limit #{limit}
+        ) t
+        order by message_order asc
+    </select>
+
+    <select id="countBySessionIds" resultType="com.wanji.know.domain.SessionMessageCount">
+        select session_id as sessionId, count(*) as count
+        from ai_chat_message
+        where session_id in
+        <foreach collection="sessionIds" item="sid" open="(" separator="," close=")">
+            #{sid}
+        </foreach>
+        group by session_id
+    </select>
+
+    <update id="updateContentById">
+        update ai_chat_message set content = #{content}, update_time = now() where id = #{id}
+    </update>
+
+    <!-- 参数顺序：id, content, documentIds, referencesJson, sentenceRefsJson；清空时传空串和 null -->
+    <update id="updateContentAndDocumentIdsById">
+        update ai_chat_message set content = #{param2}, document_ids = #{param3}, references_json = #{param4}, sentence_refs_json = #{param5}, update_time = now() where id = #{param1}
+    </update>
+
+    <update id="updateContentAndDocumentIdsAndUsedWebSearchById">
+        update ai_chat_message set content = #{content}, document_ids = #{documentIds}, references_json = #{referencesJson}, used_web_search = #{usedWebSearch},
+        chat_model_name = #{chatModelName}, web_search_engine = #{webSearchEngine}, attachment_summary_json = #{attachmentSummaryJson}, context_usage_json = #{contextUsageJson}, sentence_refs_json = #{sentenceRefsJson}, update_time = now() where id = #{id}
+    </update>
+
+</mapper>

@@ -1,0 +1,904 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.wanji.know.mapper.StatisticsMapper">
+
+    <!-- 部门过滤片段：deptIds 为空或 null 表示管理员不过滤 -->
+    <sql id="deptFilterKnowledge">
+        <if test="deptIds != null and deptIds.size() > 0">
+            AND k.dept_id IN
+            <foreach collection="deptIds" item="id" open="(" separator="," close=")">
+                #{id}
+            </foreach>
+        </if>
+    </sql>
+    <sql id="deptFilterAgent">
+        <if test="deptIds != null and deptIds.size() > 0">
+            AND a.dept_id IN
+            <foreach collection="deptIds" item="id" open="(" separator="," close=")">
+                #{id}
+            </foreach>
+        </if>
+    </sql>
+    <sql id="agentFilter">
+        <if test="agentIds != null and agentIds.size() > 0">
+            AND s.agent_id IN
+            <foreach collection="agentIds" item="id" open="(" separator="," close=")">
+                #{id}
+            </foreach>
+        </if>
+    </sql>
+
+    <!--
+      会话软删除与统计：
+      ai_chat_session.deleted 仅用于业务侧「隐藏会话」（列表/继续对话等），行仍保留。
+      本文件中凡 JOIN ai_chat_session 的统计（提问数、点赞/踩、打分分布、反馈明细等）一律不按 s.deleted 过滤，
+      智能体卡片/试运营统计须包含已删除会话上的消息与 ai_chat_feedback 记录。
+    -->
+
+    <!-- 可用文档：enabled 且无待审核记录 -->
+    <sql id="availableDocumentJoinFilter">
+        d.deleted = 0 AND d.status = 'enabled'
+        AND NOT EXISTS (
+            SELECT 1 FROM ai_document_audit a
+            WHERE a.document_id = d.id AND a.result = 'pending'
+        )
+    </sql>
+
+    <!-- 知识库总数：level=2 为叶子节点（子节点） -->
+    <select id="countKnowledge" resultType="int">
+        SELECT COUNT(*) FROM ai_knowledge k
+        WHERE k.deleted = 0 AND k.level = 2
+        <include refid="deptFilterKnowledge"/>
+    </select>
+
+    <!-- 各知识库可用文档数：enabled 且无待审核记录；附 deptId（部门联动）与 parentName（一级目录回显） -->
+    <select id="listKnowledgeDocCount" resultType="com.wanji.know.domain.dto.KnowledgeStatsDTO$KbDocCount">
+        SELECT k.id AS kbId, k.name AS kbName, k.dept_id AS deptId,
+               kp.name AS parentName,
+               COUNT(DISTINCT d.id) AS docCount
+        FROM ai_knowledge k
+        LEFT JOIN ai_knowledge kp ON kp.id = k.parent_id AND kp.deleted = 0
+        LEFT JOIN ai_documents d ON d.knowledge_id = k.id AND <include refid="availableDocumentJoinFilter"/>
+        WHERE k.deleted = 0 AND k.level = 2
+        <include refid="deptFilterKnowledge"/>
+        GROUP BY k.id, k.name, k.dept_id, kp.name
+    </select>
+
+    <!-- 按部门聚合可用文档数：文档→知识库→部门，JOIN sys_dept 取部门名 -->
+    <select id="listDeptDocCount" resultType="com.wanji.know.domain.dto.DeptDocCountDTO">
+        SELECT k.dept_id AS deptId, sd.dept_name AS deptName,
+               COUNT(DISTINCT d.id) AS docCount
+        FROM ai_knowledge k
+        LEFT JOIN ai_documents d ON d.knowledge_id = k.id AND <include refid="availableDocumentJoinFilter"/>
+        LEFT JOIN sys_dept sd ON sd.dept_id = k.dept_id
+        WHERE k.deleted = 0 AND k.level = 2 AND k.dept_id IS NOT NULL
+        <include refid="deptFilterKnowledge"/>
+        GROUP BY k.dept_id, sd.dept_name
+        ORDER BY docCount DESC
+    </select>
+
+    <!--
+      总计：文档处理成功（enabled 且无待审核记录）/失败（failed）文档数。
+      文档→二级知识库（k.dept_id）建立部门作用域，管理员 deptIds 为空不过滤。
+    -->
+    <select id="countDocumentProcessStats" resultType="com.wanji.know.domain.dto.DocumentProcessStatsDTO">
+        SELECT
+            SUM(CASE
+                WHEN d.status = 'enabled'
+                     AND NOT EXISTS (
+                        SELECT 1 FROM ai_document_audit a
+                        WHERE a.document_id = d.id AND a.result = 'pending'
+                     )
+                THEN 1 ELSE 0 END) AS successCount,
+            SUM(CASE WHEN d.status = 'failed' THEN 1 ELSE 0 END) AS failedCount
+        FROM ai_knowledge k
+        INNER JOIN ai_documents d ON d.knowledge_id = k.id AND d.deleted = 0
+        WHERE k.deleted = 0 AND k.level = 2
+        <include refid="deptFilterKnowledge"/>
+    </select>
+
+    <!-- 处理失败文档过滤：名称 / 类型 / 一二级知识库 -->
+    <sql id="failedDocumentFilters">
+        <if test="title != null and title != ''">
+            AND d.title LIKE CONCAT('%', #{title}, '%')
+        </if>
+        <if test="docType != null and docType != ''">
+            <choose>
+                <when test="docType == 'image'">
+                    AND LOWER(d.doc_type) IN ('image', 'jpg', 'jpeg', 'png', 'bmp', 'gif', 'webp')
+                </when>
+                <otherwise>
+                    AND LOWER(d.doc_type) = LOWER(#{docType})
+                </otherwise>
+            </choose>
+        </if>
+        <if test="knowledgeId != null">
+            AND d.knowledge_id = #{knowledgeId}
+        </if>
+        <if test="knowledgeId == null and parentId != null">
+            AND k.parent_id = #{parentId}
+        </if>
+    </sql>
+
+    <!-- 处理失败文档分页列表：附二级目录、一级目录、部门 -->
+    <select id="listFailedDocuments" resultType="com.wanji.know.domain.dto.FailedDocumentDTO">
+        SELECT d.id, d.title, d.doc_type AS docType,
+               k.id AS knowledgeId, k.name AS knowledgeName,
+               kp.id AS parentId, kp.name AS parentName,
+               sd.dept_name AS deptName,
+               d.process_error AS processError,
+               d.update_time AS updateTime,
+               su.nick_name AS createByName
+        FROM ai_documents d
+        INNER JOIN ai_knowledge k ON d.knowledge_id = k.id AND k.deleted = 0 AND k.level = 2
+        LEFT JOIN ai_knowledge kp ON kp.id = k.parent_id AND kp.deleted = 0
+        LEFT JOIN sys_dept sd ON sd.dept_id = k.dept_id
+        LEFT JOIN sys_user su ON su.user_name = d.create_by
+        WHERE d.deleted = 0 AND d.status = 'failed'
+        <include refid="deptFilterKnowledge"/>
+        <include refid="failedDocumentFilters"/>
+        ORDER BY d.update_time DESC
+        LIMIT #{offset}, #{size}
+    </select>
+
+    <!-- 处理失败文档总数（口径同 listFailedDocuments） -->
+    <select id="countFailedDocuments" resultType="long">
+        SELECT COUNT(*)
+        FROM ai_documents d
+        INNER JOIN ai_knowledge k ON d.knowledge_id = k.id AND k.deleted = 0 AND k.level = 2
+        WHERE d.deleted = 0 AND d.status = 'failed'
+        <include refid="deptFilterKnowledge"/>
+        <include refid="failedDocumentFilters"/>
+    </select>
+
+    <!-- 每日新增可用文档数：按 create_time 日聚合 -->
+    <select id="listDailyChunkCount" resultType="com.wanji.know.domain.dto.KnowledgeStatsDTO$DailyCount">
+        SELECT DATE_FORMAT(d.create_time, '%Y-%m-%d') AS date, COUNT(*) AS count
+        FROM ai_documents d
+        INNER JOIN ai_knowledge k ON d.knowledge_id = k.id AND k.deleted = 0 AND k.level = 2
+        WHERE <include refid="availableDocumentJoinFilter"/>
+          AND d.create_time &gt;= CONCAT(#{startDate}, ' 00:00:00')
+          AND d.create_time &lt;= CONCAT(#{endDate}, ' 23:59:59')
+        <include refid="deptFilterKnowledge"/>
+        GROUP BY DATE_FORMAT(d.create_time, '%Y-%m-%d')
+        ORDER BY date
+    </select>
+
+    <!-- 区间内询问总次数：user 消息（与 listDailyQueryCount 时间维度一致） -->
+    <select id="countQuery" resultType="long">
+        SELECT COUNT(*)
+        FROM ai_chat_message m
+        INNER JOIN ai_chat_session s ON m.session_id = s.id
+        INNER JOIN ai_agent a ON s.agent_id = a.id
+        WHERE m.role = 'user'
+          AND m.create_time &gt;= CONCAT(#{startDate}, ' 00:00:00')
+          AND m.create_time &lt;= CONCAT(#{endDate}, ' 23:59:59')
+        <include refid="agentFilter"/>
+        <include refid="deptFilterAgent"/>
+    </select>
+
+    <!-- 每日询问数 -->
+    <select id="listDailyQueryCount" resultType="com.wanji.know.domain.dto.AgentStatsDTO$DailyStats">
+        SELECT DATE_FORMAT(m.create_time, '%Y-%m-%d') AS date, COUNT(*) AS queryCount
+        FROM ai_chat_message m
+        INNER JOIN ai_chat_session s ON m.session_id = s.id
+        INNER JOIN ai_agent a ON s.agent_id = a.id
+        WHERE m.role = 'user'
+          AND m.create_time &gt;= CONCAT(#{startDate}, ' 00:00:00')
+          AND m.create_time &lt;= CONCAT(#{endDate}, ' 23:59:59')
+        <include refid="agentFilter"/>
+        <include refid="deptFilterAgent"/>
+        GROUP BY DATE_FORMAT(m.create_time, '%Y-%m-%d')
+        ORDER BY date
+    </select>
+
+    <!--
+      每日使用率分子：与智能体卡片口径一致。
+      - 按 user 消息 m.create_time 分日（与 listDailyQueryCount、询问次数同一维度），不以会话创建时间分日。
+      - deptIds 非空时仅计 user_key 能在 sys_user 中匹配且部门在范围内的用户（与 countSessionUsersInDeptForAgent 一致）。
+      - deptIds 为空时分子为当日去重 user_key（可含发布页等非系统账号）。
+    -->
+    <select id="listDailySessionUserCount" resultType="map">
+        <choose>
+            <when test="deptIds != null and deptIds.size() > 0">
+                SELECT DATE_FORMAT(m.create_time, '%Y-%m-%d') AS date,
+                       COUNT(DISTINCT s.user_key) AS userCount
+                FROM ai_chat_message m
+                INNER JOIN ai_chat_session s ON m.session_id = s.id
+                INNER JOIN ai_agent a ON s.agent_id = a.id
+                INNER JOIN sys_user u ON (u.user_name = s.user_key OR CAST(u.user_id AS CHAR) = s.user_key) AND u.del_flag = '0'
+                  AND u.dept_id IN
+                  <foreach collection="deptIds" item="id" open="(" separator="," close=")">
+                      #{id}
+                  </foreach>
+                WHERE m.role = 'user'
+                  AND m.create_time &gt;= CONCAT(#{startDate}, ' 00:00:00')
+                  AND m.create_time &lt;= CONCAT(#{endDate}, ' 23:59:59')
+                <include refid="agentFilter"/>
+                <include refid="deptFilterAgent"/>
+                GROUP BY DATE_FORMAT(m.create_time, '%Y-%m-%d')
+                ORDER BY date
+            </when>
+            <otherwise>
+                SELECT DATE_FORMAT(m.create_time, '%Y-%m-%d') AS date,
+                       COUNT(DISTINCT s.user_key) AS userCount
+                FROM ai_chat_message m
+                INNER JOIN ai_chat_session s ON m.session_id = s.id
+                INNER JOIN ai_agent a ON s.agent_id = a.id
+                WHERE m.role = 'user'
+                  AND m.create_time &gt;= CONCAT(#{startDate}, ' 00:00:00')
+                  AND m.create_time &lt;= CONCAT(#{endDate}, ' 23:59:59')
+                <include refid="agentFilter"/>
+                <include refid="deptFilterAgent"/>
+                GROUP BY DATE_FORMAT(m.create_time, '%Y-%m-%d')
+                ORDER BY date
+            </otherwise>
+        </choose>
+    </select>
+
+    <!-- 区间内去重提问人数（usageDeptIds 规则同 listDailySessionUserCount） -->
+    <select id="countPeriodDistinctQueryUsers" resultType="int">
+        <choose>
+            <when test="usageDeptIds != null and usageDeptIds.size() > 0">
+                SELECT COUNT(DISTINCT s.user_key)
+                FROM ai_chat_message m
+                INNER JOIN ai_chat_session s ON m.session_id = s.id
+                INNER JOIN ai_agent a ON s.agent_id = a.id
+                INNER JOIN sys_user u ON (u.user_name = s.user_key OR CAST(u.user_id AS CHAR) = s.user_key) AND u.del_flag = '0'
+                  AND u.dept_id IN
+                  <foreach collection="usageDeptIds" item="id" open="(" separator="," close=")">
+                      #{id}
+                  </foreach>
+                WHERE m.role = 'user'
+                  AND m.create_time &gt;= CONCAT(#{startDate}, ' 00:00:00')
+                  AND m.create_time &lt;= CONCAT(#{endDate}, ' 23:59:59')
+                <include refid="agentFilter"/>
+                <include refid="deptFilterAgent"/>
+            </when>
+            <otherwise>
+                SELECT COUNT(DISTINCT s.user_key)
+                FROM ai_chat_message m
+                INNER JOIN ai_chat_session s ON m.session_id = s.id
+                INNER JOIN ai_agent a ON s.agent_id = a.id
+                WHERE m.role = 'user'
+                  AND m.create_time &gt;= CONCAT(#{startDate}, ' 00:00:00')
+                  AND m.create_time &lt;= CONCAT(#{endDate}, ' 23:59:59')
+                <include refid="agentFilter"/>
+                <include refid="deptFilterAgent"/>
+            </otherwise>
+        </choose>
+    </select>
+
+    <!-- 每日点赞/拉踩数 -->
+    <select id="listDailyFeedbackCount" resultType="map">
+        SELECT DATE_FORMAT(f.create_time, '%Y-%m-%d') AS date,
+               SUM(CASE WHEN f.type = 'like' THEN 1 ELSE 0 END) AS likeCount,
+               SUM(CASE WHEN f.type = 'dislike' THEN 1 ELSE 0 END) AS dislikeCount
+        FROM ai_chat_feedback f
+        INNER JOIN ai_chat_message m ON f.message_id = m.id
+        INNER JOIN ai_chat_session s ON m.session_id = s.id
+        INNER JOIN ai_agent a ON s.agent_id = a.id
+        WHERE f.create_time &gt;= CONCAT(#{startDate}, ' 00:00:00')
+          AND f.create_time &lt;= CONCAT(#{endDate}, ' 23:59:59')
+        <include refid="agentFilter"/>
+        <include refid="deptFilterAgent"/>
+        GROUP BY DATE_FORMAT(f.create_time, '%Y-%m-%d')
+        ORDER BY date
+    </select>
+
+    <!-- 总用户数 -->
+    <select id="countTotalUsers" resultType="int">
+        SELECT COUNT(*) FROM sys_user WHERE del_flag = '0'
+    </select>
+
+    <!-- 每日一次解决率：assistant 消息中无 version 的占比 -->
+    <!-- 注意：一条消息若有多个 version（多次重新生成），LEFT JOIN 会产生多行，须用 DISTINCT 按消息去重 -->
+    <select id="listDailyOnceResolvedRate" resultType="map">
+        SELECT DATE_FORMAT(m.create_time, '%Y-%m-%d') AS date,
+               COUNT(DISTINCT m.id) AS totalAssistant,
+               COUNT(DISTINCT CASE WHEN v.id IS NULL THEN m.id END) AS onceResolved
+        FROM ai_chat_message m
+        INNER JOIN ai_chat_session s ON m.session_id = s.id
+        INNER JOIN ai_agent a ON s.agent_id = a.id
+        LEFT JOIN ai_chat_message_version v ON m.id = v.message_id
+        WHERE m.role = 'assistant'
+          AND m.create_time &gt;= CONCAT(#{startDate}, ' 00:00:00')
+          AND m.create_time &lt;= CONCAT(#{endDate}, ' 23:59:59')
+        <include refid="agentFilter"/>
+        <include refid="deptFilterAgent"/>
+        GROUP BY DATE_FORMAT(m.create_time, '%Y-%m-%d')
+        ORDER BY date
+    </select>
+
+    <!-- 各智能体区间内询问数（与 countQuery 时间维度一致） -->
+    <select id="listAgentQueryCount" resultType="com.wanji.know.domain.dto.AgentStatsDTO$AgentQueryCount">
+        SELECT a.id AS id, a.name AS name, COUNT(m.id) AS queryCount
+        FROM ai_agent a
+        LEFT JOIN ai_chat_session s ON s.agent_id = a.id
+        LEFT JOIN ai_chat_message m ON m.session_id = s.id AND m.role = 'user'
+          AND m.create_time &gt;= CONCAT(#{startDate}, ' 00:00:00')
+          AND m.create_time &lt;= CONCAT(#{endDate}, ' 23:59:59')
+        WHERE 1=1
+        <include refid="deptFilterAgent"/>
+        <if test="agentIds != null and agentIds.size() > 0">
+            AND a.id IN
+            <foreach collection="agentIds" item="id" open="(" separator="," close=")">
+                #{id}
+            </foreach>
+        </if>
+        GROUP BY a.id, a.name
+    </select>
+
+    <!-- 智能体打分统计（试运营）：按 score 分三档，totalQueries 为时间范围内该智能体的 user 消息数；无反馈时也返回一行 -->
+    <select id="getAgentScoreStats" resultType="com.wanji.know.domain.dto.AgentScoreStatsDTO">
+        SELECT
+            (SELECT COUNT(*)
+             FROM ai_chat_message mq
+             INNER JOIN ai_chat_session sq ON mq.session_id = sq.id
+             WHERE sq.agent_id = #{agentId}
+               AND mq.role = 'user'
+               AND mq.create_time &gt;= #{startDate}
+               AND mq.create_time &lt;= #{endDate}) AS totalQueries,
+            (SELECT COALESCE(SUM(CASE WHEN f.score &gt;= 1 AND f.score &lt; 6 THEN 1 ELSE 0 END), 0)
+             FROM ai_chat_feedback f
+             INNER JOIN ai_chat_message m ON f.message_id = m.id
+             INNER JOIN ai_chat_session s ON m.session_id = s.id
+             WHERE s.agent_id = #{agentId}
+               AND f.score IS NOT NULL
+               AND f.create_time &gt;= #{startDate}
+               AND f.create_time &lt;= #{endDate}) AS below6,
+            (SELECT COALESCE(SUM(CASE WHEN f.score &gt;= 6 AND f.score &lt;= 8 THEN 1 ELSE 0 END), 0)
+             FROM ai_chat_feedback f
+             INNER JOIN ai_chat_message m ON f.message_id = m.id
+             INNER JOIN ai_chat_session s ON m.session_id = s.id
+             WHERE s.agent_id = #{agentId}
+               AND f.score IS NOT NULL
+               AND f.create_time &gt;= #{startDate}
+               AND f.create_time &lt;= #{endDate}) AS range6to8,
+            (SELECT COALESCE(SUM(CASE WHEN f.score &gt;= 9 AND f.score &lt;= 10 THEN 1 ELSE 0 END), 0)
+             FROM ai_chat_feedback f
+             INNER JOIN ai_chat_message m ON f.message_id = m.id
+             INNER JOIN ai_chat_session s ON m.session_id = s.id
+             WHERE s.agent_id = #{agentId}
+               AND f.score IS NOT NULL
+               AND f.create_time &gt;= #{startDate}
+               AND f.create_time &lt;= #{endDate}) AS range9to10,
+            (SELECT COALESCE(SUM(CASE WHEN f.score &gt;= 1 AND f.score &lt; 6 THEN 1 ELSE 0 END), 0)
+             FROM ai_chat_feedback f
+             INNER JOIN ai_chat_message m ON f.message_id = m.id
+             INNER JOIN ai_chat_session s ON m.session_id = s.id
+             LEFT JOIN ai_chat_message_version v ON m.id = v.message_id AND (COALESCE(f.version_order, 0) &gt;= 1 AND v.version_order = f.version_order)
+             WHERE s.agent_id = #{agentId}
+               AND f.score IS NOT NULL
+               AND f.create_time &gt;= #{startDate}
+               AND f.create_time &lt;= #{endDate}
+               AND ((COALESCE(f.version_order, 0) = 0 AND COALESCE(m.used_web_search, 0) = 1)
+                    OR (COALESCE(f.version_order, 0) &gt;= 1 AND v.used_web_search = 1))) AS wsBelow6,
+            (SELECT COALESCE(SUM(CASE WHEN f.score &gt;= 6 AND f.score &lt;= 8 THEN 1 ELSE 0 END), 0)
+             FROM ai_chat_feedback f
+             INNER JOIN ai_chat_message m ON f.message_id = m.id
+             INNER JOIN ai_chat_session s ON m.session_id = s.id
+             LEFT JOIN ai_chat_message_version v ON m.id = v.message_id AND (COALESCE(f.version_order, 0) &gt;= 1 AND v.version_order = f.version_order)
+             WHERE s.agent_id = #{agentId}
+               AND f.score IS NOT NULL
+               AND f.create_time &gt;= #{startDate}
+               AND f.create_time &lt;= #{endDate}
+               AND ((COALESCE(f.version_order, 0) = 0 AND COALESCE(m.used_web_search, 0) = 1)
+                    OR (COALESCE(f.version_order, 0) &gt;= 1 AND v.used_web_search = 1))) AS wsRange6to8,
+            (SELECT COALESCE(SUM(CASE WHEN f.score &gt;= 9 AND f.score &lt;= 10 THEN 1 ELSE 0 END), 0)
+             FROM ai_chat_feedback f
+             INNER JOIN ai_chat_message m ON f.message_id = m.id
+             INNER JOIN ai_chat_session s ON m.session_id = s.id
+             LEFT JOIN ai_chat_message_version v ON m.id = v.message_id AND (COALESCE(f.version_order, 0) &gt;= 1 AND v.version_order = f.version_order)
+             WHERE s.agent_id = #{agentId}
+               AND f.score IS NOT NULL
+               AND f.create_time &gt;= #{startDate}
+               AND f.create_time &lt;= #{endDate}
+               AND ((COALESCE(f.version_order, 0) = 0 AND COALESCE(m.used_web_search, 0) = 1)
+                    OR (COALESCE(f.version_order, 0) &gt;= 1 AND v.used_web_search = 1))) AS wsRange9to10,
+            (SELECT COALESCE(SUM(CASE WHEN f.score &gt;= 1 AND f.score &lt; 6 THEN 1 ELSE 0 END), 0)
+             FROM ai_chat_feedback f
+             INNER JOIN ai_chat_message m ON f.message_id = m.id
+             INNER JOIN ai_chat_session s ON m.session_id = s.id
+             LEFT JOIN ai_chat_message_version v ON m.id = v.message_id AND (COALESCE(f.version_order, 0) &gt;= 1 AND v.version_order = f.version_order)
+             WHERE s.agent_id = #{agentId}
+               AND f.score IS NOT NULL
+               AND f.create_time &gt;= #{startDate}
+               AND f.create_time &lt;= #{endDate}
+               AND ((COALESCE(f.version_order, 0) = 0 AND (m.used_web_search = 0 OR m.used_web_search IS NULL))
+                    OR (COALESCE(f.version_order, 0) &gt;= 1 AND (v.used_web_search = 0 OR v.used_web_search IS NULL)))) AS kbBelow6,
+            (SELECT COALESCE(SUM(CASE WHEN f.score &gt;= 6 AND f.score &lt;= 8 THEN 1 ELSE 0 END), 0)
+             FROM ai_chat_feedback f
+             INNER JOIN ai_chat_message m ON f.message_id = m.id
+             INNER JOIN ai_chat_session s ON m.session_id = s.id
+             LEFT JOIN ai_chat_message_version v ON m.id = v.message_id AND (COALESCE(f.version_order, 0) &gt;= 1 AND v.version_order = f.version_order)
+             WHERE s.agent_id = #{agentId}
+               AND f.score IS NOT NULL
+               AND f.create_time &gt;= #{startDate}
+               AND f.create_time &lt;= #{endDate}
+               AND ((COALESCE(f.version_order, 0) = 0 AND (m.used_web_search = 0 OR m.used_web_search IS NULL))
+                    OR (COALESCE(f.version_order, 0) &gt;= 1 AND (v.used_web_search = 0 OR v.used_web_search IS NULL)))) AS kbRange6to8,
+            (SELECT COALESCE(SUM(CASE WHEN f.score &gt;= 9 AND f.score &lt;= 10 THEN 1 ELSE 0 END), 0)
+             FROM ai_chat_feedback f
+             INNER JOIN ai_chat_message m ON f.message_id = m.id
+             INNER JOIN ai_chat_session s ON m.session_id = s.id
+             LEFT JOIN ai_chat_message_version v ON m.id = v.message_id AND (COALESCE(f.version_order, 0) &gt;= 1 AND v.version_order = f.version_order)
+             WHERE s.agent_id = #{agentId}
+               AND f.score IS NOT NULL
+               AND f.create_time &gt;= #{startDate}
+               AND f.create_time &lt;= #{endDate}
+               AND ((COALESCE(f.version_order, 0) = 0 AND (m.used_web_search = 0 OR m.used_web_search IS NULL))
+                    OR (COALESCE(f.version_order, 0) &gt;= 1 AND (v.used_web_search = 0 OR v.used_web_search IS NULL)))) AS kbRange9to10
+    </select>
+
+    <!-- 智能体一次解决数 -->
+    <select id="getOnceResolvedForAgent" resultType="map">
+        SELECT
+            COUNT(DISTINCT m.id) AS totalAssistant,
+            COUNT(DISTINCT CASE WHEN v.id IS NULL THEN m.id END) AS onceResolved
+        FROM ai_chat_message m
+        INNER JOIN ai_chat_session s ON m.session_id = s.id
+        LEFT JOIN ai_chat_message_version v ON m.id = v.message_id
+        WHERE s.agent_id = #{agentId}
+          AND m.role = 'assistant'
+          AND m.create_time &gt;= #{startDate}
+          AND m.create_time &lt;= #{endDate}
+    </select>
+
+    <!--
+      使用率分子：所选时间内对该智能体至少有一条 user 消息的去重 user_key（与 getAgentScoreStats.totalQueries 同一时间维度，均为消息 create_time）。
+      deptIds 非空时仅计与 sys_user 匹配且部门在范围内的用户；为空时不做部门过滤（含发布页匿名 key，与原有口径一致）。
+    -->
+    <select id="countSessionUsersInDeptForAgent" resultType="int">
+        <choose>
+            <when test="deptIds != null and deptIds.size() > 0">
+                SELECT COUNT(DISTINCT s.user_key)
+                FROM ai_chat_message m
+                INNER JOIN ai_chat_session s ON m.session_id = s.id
+                INNER JOIN sys_user u ON (u.user_name = s.user_key OR CAST(u.user_id AS CHAR) = s.user_key) AND u.del_flag = '0'
+                  AND u.dept_id IN
+                  <foreach collection="deptIds" item="id" open="(" separator="," close=")">
+                      #{id}
+                  </foreach>
+                WHERE s.agent_id = #{agentId}
+                  AND m.role = 'user'
+                  AND m.create_time &gt;= #{startDate}
+                  AND m.create_time &lt;= #{endDate}
+            </when>
+            <otherwise>
+                SELECT COUNT(DISTINCT s.user_key)
+                FROM ai_chat_message m
+                INNER JOIN ai_chat_session s ON m.session_id = s.id
+                WHERE s.agent_id = #{agentId}
+                  AND m.role = 'user'
+                  AND m.create_time &gt;= #{startDate}
+                  AND m.create_time &lt;= #{endDate}
+            </otherwise>
+        </choose>
+    </select>
+
+    <!-- 部门用户总数，deptIds 为空时返回全系统 -->
+    <select id="countUsersInDepts" resultType="int">
+        SELECT COUNT(*) FROM sys_user WHERE del_flag = '0'
+        <if test="deptIds != null and deptIds.size() > 0">
+            AND dept_id IN
+            <foreach collection="deptIds" item="id" open="(" separator="," close=")">
+                #{id}
+            </foreach>
+        </if>
+    </select>
+
+    <!-- 用户提问详情分页：feedback -> message -> session，问题取 session 内前一条 user 消息，回答按 version_order 取主表或 version 表 -->
+    <select id="listFeedbackDetails" resultType="com.wanji.know.domain.dto.FeedbackDetailDTO">
+        SELECT
+            (SELECT LEFT(mq.content, 2000)
+             FROM ai_chat_message mq
+             WHERE mq.session_id = m.session_id AND mq.role = 'user' AND mq.message_order &lt; m.message_order
+             ORDER BY mq.message_order DESC LIMIT 1) AS question,
+            COALESCE(
+                CASE WHEN COALESCE(f.version_order, 0) &gt;= 1 THEN v.content ELSE NULL END,
+                m.content
+            ) AS answer,
+            f.score AS score,
+            CASE
+                WHEN f.score &gt;= 1 AND f.score &lt; 6 THEN '不满意'
+                WHEN f.score &gt;= 6 AND f.score &lt;= 8 THEN '满意'
+                WHEN f.score &gt;= 9 AND f.score &lt;= 10 THEN '特别满意'
+                ELSE ''
+            END AS satisfaction,
+            CASE
+                WHEN COALESCE(f.version_order, 0) = 0 THEN (CASE WHEN COALESCE(m.used_web_search, 0) = 1 THEN '网络' ELSE '知识库' END)
+                ELSE (CASE WHEN v.used_web_search = 1 THEN '网络' ELSE '知识库' END)
+            END AS referenceSource,
+            COALESCE(
+                CASE WHEN COALESCE(f.version_order, 0) &gt;= 1 THEN v.chat_model_name ELSE NULL END,
+                m.chat_model_name
+            ) AS chatModelName,
+            CASE
+                WHEN COALESCE(f.version_order, 0) = 0 THEN (CASE WHEN COALESCE(m.used_web_search, 0) = 1 THEN m.web_search_engine ELSE NULL END)
+                ELSE (CASE WHEN COALESCE(v.used_web_search, 0) = 1 THEN v.web_search_engine ELSE NULL END)
+            END AS webSearchEngine,
+            f.type AS feedbackType,
+            f.reason_tags AS reasonTags,
+            f.content AS feedbackContent,
+            f.create_time AS createTime,
+            s.user_key AS userKey,
+            (SELECT muq.bound_knowledge_parents FROM ai_chat_message muq
+             WHERE muq.session_id = m.session_id AND muq.role = 'user' AND muq.message_order &lt; m.message_order
+             ORDER BY muq.message_order DESC LIMIT 1) AS boundKnowledgeParents
+        FROM ai_chat_feedback f
+        INNER JOIN ai_chat_message m ON f.message_id = m.id AND m.role = 'assistant'
+        INNER JOIN ai_chat_session s ON m.session_id = s.id AND s.agent_id = #{agentId}
+        LEFT JOIN ai_chat_message_version v ON m.id = v.message_id AND COALESCE(f.version_order, 0) &gt;= 1 AND v.version_order = f.version_order
+        WHERE f.score IS NOT NULL
+          AND f.create_time &gt;= #{startDate}
+          AND f.create_time &lt;= #{endDate}
+        <if test="satisfaction != null and satisfaction != ''">
+          <choose>
+            <when test="satisfaction == 'below6'">AND f.score &gt;= 1 AND f.score &lt; 6</when>
+            <when test="satisfaction == '6to8'">AND f.score &gt;= 6 AND f.score &lt;= 8</when>
+            <when test="satisfaction == '9to10'">AND f.score &gt;= 9 AND f.score &lt;= 10</when>
+          </choose>
+        </if>
+        ORDER BY f.create_time DESC
+        LIMIT #{offset}, #{pageSize}
+    </select>
+
+    <!-- 用户提问详情导出：与 listFeedbackDetails 相同条件，不分页，上限由 maxRows 控制 -->
+    <select id="listFeedbackDetailsForExport" resultType="com.wanji.know.domain.dto.FeedbackDetailDTO">
+        SELECT
+            (SELECT LEFT(mq.content, 2000)
+             FROM ai_chat_message mq
+             WHERE mq.session_id = m.session_id AND mq.role = 'user' AND mq.message_order &lt; m.message_order
+             ORDER BY mq.message_order DESC LIMIT 1) AS question,
+            LEFT(COALESCE(
+                CASE WHEN COALESCE(f.version_order, 0) &gt;= 1 THEN v.content ELSE NULL END,
+                m.content
+            ), 2000) AS answer,
+            f.score AS score,
+            CASE
+                WHEN f.score &gt;= 1 AND f.score &lt; 6 THEN '不满意'
+                WHEN f.score &gt;= 6 AND f.score &lt;= 8 THEN '满意'
+                WHEN f.score &gt;= 9 AND f.score &lt;= 10 THEN '特别满意'
+                ELSE ''
+            END AS satisfaction,
+            CASE
+                WHEN COALESCE(f.version_order, 0) = 0 THEN (CASE WHEN COALESCE(m.used_web_search, 0) = 1 THEN '网络' ELSE '知识库' END)
+                ELSE (CASE WHEN v.used_web_search = 1 THEN '网络' ELSE '知识库' END)
+            END AS referenceSource,
+            COALESCE(
+                CASE WHEN COALESCE(f.version_order, 0) &gt;= 1 THEN v.chat_model_name ELSE NULL END,
+                m.chat_model_name
+            ) AS chatModelName,
+            CASE
+                WHEN COALESCE(f.version_order, 0) = 0 THEN (CASE WHEN COALESCE(m.used_web_search, 0) = 1 THEN m.web_search_engine ELSE NULL END)
+                ELSE (CASE WHEN COALESCE(v.used_web_search, 0) = 1 THEN v.web_search_engine ELSE NULL END)
+            END AS webSearchEngine,
+            f.type AS feedbackType,
+            f.reason_tags AS reasonTags,
+            f.content AS feedbackContent,
+            f.create_time AS createTime,
+            s.user_key AS userKey,
+            (SELECT muq.bound_knowledge_parents FROM ai_chat_message muq
+             WHERE muq.session_id = m.session_id AND muq.role = 'user' AND muq.message_order &lt; m.message_order
+             ORDER BY muq.message_order DESC LIMIT 1) AS boundKnowledgeParents
+        FROM ai_chat_feedback f
+        INNER JOIN ai_chat_message m ON f.message_id = m.id AND m.role = 'assistant'
+        INNER JOIN ai_chat_session s ON m.session_id = s.id AND s.agent_id = #{agentId}
+        LEFT JOIN ai_chat_message_version v ON m.id = v.message_id AND COALESCE(f.version_order, 0) &gt;= 1 AND v.version_order = f.version_order
+        WHERE f.score IS NOT NULL
+          AND f.create_time &gt;= #{startDate}
+          AND f.create_time &lt;= #{endDate}
+        <if test="satisfaction != null and satisfaction != ''">
+          <choose>
+            <when test="satisfaction == 'below6'">AND f.score &gt;= 1 AND f.score &lt; 6</when>
+            <when test="satisfaction == '6to8'">AND f.score &gt;= 6 AND f.score &lt;= 8</when>
+            <when test="satisfaction == '9to10'">AND f.score &gt;= 9 AND f.score &lt;= 10</when>
+          </choose>
+        </if>
+        ORDER BY f.create_time DESC
+        LIMIT #{maxRows}
+    </select>
+
+    <select id="countFeedbackDetails" resultType="long">
+        SELECT COUNT(*)
+        FROM ai_chat_feedback f
+        INNER JOIN ai_chat_message m ON f.message_id = m.id AND m.role = 'assistant'
+        INNER JOIN ai_chat_session s ON m.session_id = s.id AND s.agent_id = #{agentId}
+        WHERE f.score IS NOT NULL
+          AND f.create_time &gt;= #{startDate}
+          AND f.create_time &lt;= #{endDate}
+        <if test="satisfaction != null and satisfaction != ''">
+          <choose>
+            <when test="satisfaction == 'below6'">AND f.score &gt;= 1 AND f.score &lt; 6</when>
+            <when test="satisfaction == '6to8'">AND f.score &gt;= 6 AND f.score &lt;= 8</when>
+            <when test="satisfaction == '9to10'">AND f.score &gt;= 9 AND f.score &lt;= 10</when>
+          </choose>
+        </if>
+    </select>
+
+    <!-- 询问统计：用户提问及其后首条助手回复（不按会话 deleted 过滤；软删会话行仍关联） -->
+    <select id="listAgentQueryDetails" resultType="com.wanji.know.domain.dto.AgentQueryDetailDTO">
+        SELECT
+            LEFT(mu.content, 2000) AS question,
+            COALESCE(ma.content, '') AS answer,
+            mu.bound_knowledge_parents AS boundKnowledgeParents,
+            CASE
+                WHEN ma.id IS NULL THEN ''
+                WHEN COALESCE(ma.used_web_search, 0) = 1 THEN '网络'
+                ELSE '知识库'
+            END AS referenceSource,
+            ma.chat_model_name AS chatModelName,
+            CASE WHEN ma.id IS NOT NULL AND COALESCE(ma.used_web_search, 0) = 1 THEN ma.web_search_engine ELSE NULL END AS webSearchEngine,
+            (SELECT fqb.score FROM ai_chat_feedback fqb
+             WHERE ma.id IS NOT NULL AND fqb.message_id = ma.id
+             ORDER BY fqb.create_time DESC, fqb.id DESC LIMIT 1) AS feedbackScore,
+            (SELECT LEFT(COALESCE(fqc.content, ''), 2000) FROM ai_chat_feedback fqc
+             WHERE ma.id IS NOT NULL AND fqc.message_id = ma.id
+             ORDER BY fqc.create_time DESC, fqc.id DESC LIMIT 1) AS feedbackContent,
+            mu.create_time AS createTime,
+            s.user_key AS userKey
+        FROM ai_chat_message mu
+        INNER JOIN ai_chat_session s ON mu.session_id = s.id AND s.agent_id = #{agentId}
+        LEFT JOIN ai_chat_message ma ON ma.session_id = mu.session_id
+            AND ma.role = 'assistant'
+            AND ma.message_order &gt; mu.message_order
+            AND NOT EXISTS (
+                SELECT 1 FROM ai_chat_message ma3
+                WHERE ma3.session_id = mu.session_id AND ma3.role = 'assistant'
+                  AND ma3.message_order &gt; mu.message_order AND ma3.message_order &lt; ma.message_order
+            )
+        WHERE mu.role = 'user'
+          AND mu.create_time &gt;= #{startDate}
+          AND mu.create_time &lt;= #{endDate}
+        ORDER BY mu.create_time DESC
+        LIMIT #{offset}, #{pageSize}
+    </select>
+
+    <select id="countAgentQueryDetails" resultType="long">
+        SELECT COUNT(*)
+        FROM ai_chat_message mu
+        INNER JOIN ai_chat_session s ON mu.session_id = s.id AND s.agent_id = #{agentId}
+        WHERE mu.role = 'user'
+          AND mu.create_time &gt;= #{startDate}
+          AND mu.create_time &lt;= #{endDate}
+    </select>
+
+    <select id="listAgentQueryDetailsForExport" resultType="com.wanji.know.domain.dto.AgentQueryDetailDTO">
+        SELECT
+            LEFT(mu.content, 2000) AS question,
+            LEFT(COALESCE(ma.content, ''), 2000) AS answer,
+            mu.bound_knowledge_parents AS boundKnowledgeParents,
+            CASE
+                WHEN ma.id IS NULL THEN ''
+                WHEN COALESCE(ma.used_web_search, 0) = 1 THEN '网络'
+                ELSE '知识库'
+            END AS referenceSource,
+            ma.chat_model_name AS chatModelName,
+            CASE WHEN ma.id IS NOT NULL AND COALESCE(ma.used_web_search, 0) = 1 THEN ma.web_search_engine ELSE NULL END AS webSearchEngine,
+            (SELECT fqb.score FROM ai_chat_feedback fqb
+             WHERE ma.id IS NOT NULL AND fqb.message_id = ma.id
+             ORDER BY fqb.create_time DESC, fqb.id DESC LIMIT 1) AS feedbackScore,
+            (SELECT LEFT(COALESCE(fqc.content, ''), 2000) FROM ai_chat_feedback fqc
+             WHERE ma.id IS NOT NULL AND fqc.message_id = ma.id
+             ORDER BY fqc.create_time DESC, fqc.id DESC LIMIT 1) AS feedbackContent,
+            mu.create_time AS createTime,
+            s.user_key AS userKey
+        FROM ai_chat_message mu
+        INNER JOIN ai_chat_session s ON mu.session_id = s.id AND s.agent_id = #{agentId}
+        LEFT JOIN ai_chat_message ma ON ma.session_id = mu.session_id
+            AND ma.role = 'assistant'
+            AND ma.message_order &gt; mu.message_order
+            AND NOT EXISTS (
+                SELECT 1 FROM ai_chat_message ma3
+                WHERE ma3.session_id = mu.session_id AND ma3.role = 'assistant'
+                  AND ma3.message_order &gt; mu.message_order AND ma3.message_order &lt; ma.message_order
+            )
+        WHERE mu.role = 'user'
+          AND mu.create_time &gt;= #{startDate}
+          AND mu.create_time &lt;= #{endDate}
+        ORDER BY mu.create_time DESC
+        LIMIT #{maxRows}
+    </select>
+
+    <!-- 用户分组统计：任一维度有数据即入表；partner:{username} 与同账号合并 -->
+    <sql id="agentUserGroupStatFrom">
+        FROM (
+            SELECT
+                uk.user_key,
+                COALESCE(q.query_count, 0) AS query_count,
+                COALESCE(fb.feedback_count, 0) AS feedback_count
+            FROM (
+                SELECT DISTINCT
+                    CASE
+                        WHEN raw.raw_key LIKE 'partner:%' THEN SUBSTRING(raw.raw_key, 9)
+                        ELSE raw.raw_key
+                    END AS user_key
+                FROM (
+                    SELECT s.user_key AS raw_key
+                    FROM ai_chat_message m
+                    INNER JOIN ai_chat_session s ON m.session_id = s.id
+                    WHERE m.role = 'user'
+                      AND s.agent_id = #{agentId}
+                      AND m.create_time &gt;= #{startDate}
+                      AND m.create_time &lt;= #{endDate}
+                      AND s.user_key IS NOT NULL AND s.user_key != ''
+                    UNION
+                    SELECT s.user_key AS raw_key
+                    FROM ai_chat_feedback f
+                    INNER JOIN ai_chat_message m ON f.message_id = m.id AND m.role = 'assistant'
+                    INNER JOIN ai_chat_session s ON m.session_id = s.id AND s.agent_id = #{agentId}
+                    WHERE f.score IS NOT NULL
+                      AND f.create_time &gt;= #{startDate}
+                      AND f.create_time &lt;= #{endDate}
+                      AND s.user_key IS NOT NULL AND s.user_key != ''
+                    UNION
+                    SELECT sf.user_key AS raw_key
+                    FROM ai_agent_suggestion_feedback sf
+                    WHERE sf.agent_id = #{agentId}
+                      AND sf.create_time &gt;= #{startDate}
+                      AND sf.create_time &lt;= #{endDate}
+                      AND sf.user_key IS NOT NULL AND sf.user_key != ''
+                    UNION
+                    SELECT a.applicant_id AS raw_key
+                    FROM ai_document_audit a
+                    WHERE a.result = 'pass'
+                      AND a.score BETWEEN 1 AND 5
+                      AND a.audit_time &gt;= #{startDate}
+                      AND a.audit_time &lt;= #{endDate}
+                      AND a.applicant_id IS NOT NULL AND a.applicant_id != ''
+                ) raw
+            ) uk
+            LEFT JOIN (
+                SELECT
+                    CASE
+                        WHEN s.user_key LIKE 'partner:%' THEN SUBSTRING(s.user_key, 9)
+                        ELSE s.user_key
+                    END AS user_key,
+                    COUNT(1) AS query_count
+                FROM ai_chat_message m
+                INNER JOIN ai_chat_session s ON m.session_id = s.id
+                WHERE m.role = 'user'
+                  AND s.agent_id = #{agentId}
+                  AND m.create_time &gt;= #{startDate}
+                  AND m.create_time &lt;= #{endDate}
+                  AND s.user_key IS NOT NULL AND s.user_key != ''
+                GROUP BY
+                    CASE
+                        WHEN s.user_key LIKE 'partner:%' THEN SUBSTRING(s.user_key, 9)
+                        ELSE s.user_key
+                    END
+            ) q ON q.user_key = uk.user_key
+            LEFT JOIN (
+                SELECT
+                    CASE
+                        WHEN s.user_key LIKE 'partner:%' THEN SUBSTRING(s.user_key, 9)
+                        ELSE s.user_key
+                    END AS user_key,
+                    COUNT(1) AS feedback_count
+                FROM ai_chat_feedback f
+                INNER JOIN ai_chat_message m ON f.message_id = m.id AND m.role = 'assistant'
+                INNER JOIN ai_chat_session s ON m.session_id = s.id AND s.agent_id = #{agentId}
+                WHERE f.score IS NOT NULL
+                  AND f.create_time &gt;= #{startDate}
+                  AND f.create_time &lt;= #{endDate}
+                  AND s.user_key IS NOT NULL AND s.user_key != ''
+                GROUP BY
+                    CASE
+                        WHEN s.user_key LIKE 'partner:%' THEN SUBSTRING(s.user_key, 9)
+                        ELSE s.user_key
+                    END
+            ) fb ON fb.user_key = uk.user_key
+        ) grp
+        LEFT JOIN sys_user u ON (u.user_name = grp.user_key OR CAST(u.user_id AS CHAR) = grp.user_key) AND u.del_flag = '0'
+        <if test="deptIds != null and deptIds.size() &gt; 0">
+            WHERE u.user_id IS NOT NULL
+              AND u.dept_id IN
+              <foreach collection="deptIds" item="id" open="(" separator="," close=")">
+                  #{id}
+              </foreach>
+        </if>
+    </sql>
+
+    <sql id="agentUserGroupKnowledgeScoreSelect">
+        COALESCE((
+            SELECT SUM(a.score)
+            FROM ai_document_audit a
+            WHERE a.result = 'pass'
+              AND a.score BETWEEN 1 AND 5
+              AND a.audit_time &gt;= #{startDate}
+              AND a.audit_time &lt;= #{endDate}
+              AND (
+                    a.applicant_id = grp.user_key
+                 OR (u.user_name IS NOT NULL AND a.applicant_id = u.user_name)
+                 OR (u.user_id IS NOT NULL AND a.applicant_id = CAST(u.user_id AS CHAR))
+              )
+        ), 0)
+    </sql>
+
+    <sql id="agentUserGroupOrderBy">
+        <choose>
+            <when test="sortField == 'feedbackCount' and sortDir == 'asc'">
+                ORDER BY grp.feedback_count ASC, grp.query_count DESC, grp.user_key
+            </when>
+            <when test="sortField == 'feedbackCount'">
+                ORDER BY grp.feedback_count DESC, grp.query_count DESC, grp.user_key
+            </when>
+            <when test="sortField == 'knowledgeScore' and sortDir == 'asc'">
+                ORDER BY knowledgeScore ASC, grp.query_count DESC, grp.user_key
+            </when>
+            <when test="sortField == 'knowledgeScore'">
+                ORDER BY knowledgeScore DESC, grp.query_count DESC, grp.user_key
+            </when>
+            <when test="sortField == 'queryCount' and sortDir == 'asc'">
+                ORDER BY grp.query_count ASC, grp.feedback_count DESC, grp.user_key
+            </when>
+            <otherwise>
+                ORDER BY grp.query_count DESC, grp.feedback_count DESC, grp.user_key
+            </otherwise>
+        </choose>
+    </sql>
+
+    <sql id="agentUserGroupSuggestionTextsSelect">
+        COALESCE((
+            SELECT GROUP_CONCAT(
+                CONCAT(
+                    DATE_FORMAT(s.create_time, '%Y-%m-%d %H:%i'),
+                    ' ',
+                    CASE s.preset_type
+                        WHEN 'experience' THEN '靠经验解决'
+                        WHEN 'none' THEN '暂无建议'
+                        WHEN 'other' THEN '其他'
+                        ELSE IFNULL(s.preset_type, '')
+                    END,
+                    CASE
+                        WHEN s.content IS NULL OR s.content = '' THEN ''
+                        ELSE CONCAT('：', s.content)
+                    END
+                )
+                ORDER BY s.create_time DESC, s.id DESC
+                SEPARATOR '\n'
+            )
+            FROM ai_agent_suggestion_feedback s
+            WHERE s.agent_id = #{agentId}
+              AND s.create_time &gt;= #{startDate}
+              AND s.create_time &lt;= #{endDate}
+              AND (
+                    s.user_key = grp.user_key
+                 OR (u.user_name IS NOT NULL AND s.user_key = u.user_name)
+                 OR (u.user_id IS NOT NULL AND s.user_key = CAST(u.user_id AS CHAR))
+              )
+        ), '')
+    </sql>
+
+    <select id="listAgentUserGroupStats" resultType="com.wanji.know.domain.dto.AgentUserGroupStatDTO">
+        SELECT
+            grp.user_key AS userKey,
+            COALESCE(u.nick_name, u.user_name, grp.user_key) AS userName,
+            grp.query_count AS queryCount,
+            grp.feedback_count AS feedbackCount,
+            <include refid="agentUserGroupKnowledgeScoreSelect"/> AS knowledgeScore,
+            <include refid="agentUserGroupSuggestionTextsSelect"/> AS suggestionTexts
+        <include refid="agentUserGroupStatFrom"/>
+        <include refid="agentUserGroupOrderBy"/>
+        LIMIT #{offset}, #{limit}
+    </select>
+
+    <select id="countAgentUserGroupStats" resultType="long">
+        SELECT COUNT(1)
+        <include refid="agentUserGroupStatFrom"/>
+    </select>
+
+    <select id="listAgentUserGroupStatsForExport" resultType="com.wanji.know.domain.dto.AgentUserGroupStatDTO">
+        SELECT
+            grp.user_key AS userKey,
+            COALESCE(u.nick_name, u.user_name, grp.user_key) AS userName,
+            grp.query_count AS queryCount,
+            grp.feedback_count AS feedbackCount,
+            <include refid="agentUserGroupKnowledgeScoreSelect"/> AS knowledgeScore,
+            <include refid="agentUserGroupSuggestionTextsSelect"/> AS suggestionTexts
+        <include refid="agentUserGroupStatFrom"/>
+        <include refid="agentUserGroupOrderBy"/>
+        LIMIT #{maxRows}
+    </select>
+</mapper>

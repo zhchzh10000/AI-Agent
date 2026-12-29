@@ -1,0 +1,13 @@
+.git
+**/target
+**/*.log
+docker/.env
+# 外部技能包和离线镜像不参与镜像构建
+docker/external-skills
+offline/external-skills
+offline/images
+
+
+offline/.env
+**/08-admin.sql
+**/.venv

@@ -1,0 +1,134 @@
+# syntax=docker/dockerfile:1.7
+#
+# ai-agent 后端镜像（工作台 + 本地执行器）
+#
+# 构建上下文必须是仓库根目录 spring-ai-agent-utils-main：
+#   docker build -f ai-agent/docker/Dockerfile.backend -t ai-agent-backend:latest .
+#
+# 原因：ai-agent 依赖 fork 产物 org.springaicommunity:spring-ai-agent-utils:0.14.0-aiagent.1，
+# Dockerfile 会先构建仓库根目录下的 spring-ai-agent-utils 源码，再构建 ai-agent。
+
+# ---------- 构建阶段 ----------
+FROM maven:3.9-eclipse-temurin-17 AS builder
+
+ARG APT_MIRROR=mirrors.aliyun.com
+ARG MAVEN_MIRROR_URL=https://maven.aliyun.com/repository/public
+
+COPY ai-agent/docker/mirrors.sh /tmp/mirrors.sh
+COPY ai-agent/docker/maven-settings.xml.template /tmp/maven-settings.xml.template
+
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    bash /tmp/mirrors.sh "$APT_MIRROR" \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends python3 tar
+
+RUN mkdir -p /root/.m2 \
+    && sed "s|@MAVEN_MIRROR@|${MAVEN_MIRROR_URL}|g" /tmp/maven-settings.xml.template > /root/.m2/settings.xml
+
+WORKDIR /workspace
+
+# fork 构建脚本只需要根 pom + common + core
+COPY pom.xml ./
+COPY spring-ai-agent-utils-common ./spring-ai-agent-utils-common
+COPY spring-ai-agent-utils ./spring-ai-agent-utils
+COPY ai-agent/scripts ./ai-agent/scripts
+
+RUN --mount=type=cache,target=/root/.m2/repository,sharing=locked \
+    bash ai-agent/scripts/build-spring-ai-agent-utils-fork.sh \
+        --source /workspace \
+        --python /usr/bin/python3
+
+# 构建 ai-agent 后端
+COPY ai-agent ./ai-agent
+RUN --mount=type=cache,target=/root/.m2/repository,sharing=locked \
+    cd ai-agent \
+    && mvn -B -DskipTests -pl ai-admin -am package
+
+# ---------- 运行阶段 ----------
+FROM node:20-bookworm
+
+ARG APT_MIRROR=mirrors.aliyun.com
+ARG PIP_INDEX_URL=https://pypi.tuna.tsinghua.edu.cn/simple
+ARG NPM_REGISTRY=https://registry.npmmirror.com
+ARG PLAYWRIGHT_DOWNLOAD_HOST=https://npmmirror.com/mirrors/playwright
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+COPY ai-agent/docker/mirrors.sh /tmp/mirrors.sh
+
+# JDK、Python、LibreOffice、中文字体、Playwright 运行所需系统库
+RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    bash /tmp/mirrors.sh "$APT_MIRROR" \
+    && apt-get update \
+    && apt-get install -y --no-install-recommends \
+        openjdk-17-jre-headless \
+        python3 python3-venv python3-pip \
+        libreoffice-writer libreoffice-calc libreoffice-impress \
+        fonts-noto-cjk fonts-wqy-microhei fonts-liberation fontconfig \
+        tini ca-certificates curl
+
+# Python 技能依赖
+RUN --mount=type=cache,target=/root/.cache/pip,sharing=locked \
+    python3 -m venv /opt/ai-agent/venv \
+    && /opt/ai-agent/venv/bin/pip install --upgrade pip \
+    && /opt/ai-agent/venv/bin/pip install --index-url "$PIP_INDEX_URL" \
+        python-docx \
+        python-pptx \
+        openpyxl \
+        reportlab \
+        matplotlib \
+        Pillow \
+        markdown2 \
+        xhtml2pdf \
+        pikepdf \
+        pdfplumber \
+        pypdfium2 \
+        PyYAML \
+        XlsxWriter \
+        skia-pathops \
+        uharfbuzz
+
+# Playwright + Chromium（kimi-pdf HTML 路线）
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
+RUN --mount=type=cache,target=/root/.npm,sharing=locked \
+    --mount=type=cache,target=/var/cache/apt,sharing=locked \
+    --mount=type=cache,target=/var/lib/apt/lists,sharing=locked \
+    npm config set registry "$NPM_REGISTRY" \
+    && npm install -g playwright \
+    && if [ -n "$PLAYWRIGHT_DOWNLOAD_HOST" ]; then export PLAYWRIGHT_DOWNLOAD_HOST; fi \
+    && playwright install --with-deps chromium \
+    && chmod -R 755 /ms-playwright
+
+# 运行用户与目录
+RUN groupadd -g 10001 aiagent \
+    && useradd -u 10001 -g aiagent -m -s /bin/bash aiagent \
+    && mkdir -p /app /data/ai-agent/data /data/ai-agent/tmp /data/ai-agent/logs /opt/ai-agent/skills \
+    && chown -R aiagent:aiagent /app /data/ai-agent \
+    && chmod 555 /opt/ai-agent/skills
+
+WORKDIR /app
+
+COPY --from=builder /workspace/ai-agent/ai-admin/target/ai-admin.jar /app/ai-admin.jar
+COPY --chown=aiagent:aiagent ai-agent/docker/entrypoint.sh /app/entrypoint.sh
+RUN chmod +x /app/entrypoint.sh
+
+ENV JAVA_HOME=/usr/lib/jvm/java-17-openjdk-amd64
+ENV PATH=/opt/ai-agent/venv/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
+ENV LANG=C.UTF-8
+ENV LC_ALL=C.UTF-8
+ENV TZ=Asia/Shanghai
+ENV TMPDIR=/data/ai-agent/tmp
+# 工作区根目录，必须与 application.yml 中的 wanji.profile 保持一致
+ENV WANJI_PROFILE=/data/ai-agent/data
+
+USER aiagent
+EXPOSE 8001
+
+VOLUME ["/data/ai-agent"]
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+    CMD bash -c 'exec 3<>/dev/tcp/127.0.0.1/8001' || exit 1
+
+ENTRYPOINT ["/usr/bin/tini", "--", "/app/entrypoint.sh"]

@@ -1,0 +1,29 @@
+/* 嵌入技能面板顶栏「返回」按钮（列表 / 详情共用） */
+.skill-panel-back-row {
+  flex-shrink: 0;
+  padding: 0 24px;
+  margin-bottom: 8px;
+}
+
+.skill-panel-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  padding: 4px 0;
+  font-size: 14px;
+  color: #475569;
+  cursor: pointer;
+
+  &:hover {
+    color: #2563eb;
+  }
+}
+
+/* 智能体对话内嵌面板：紧凑顶距，与列表页一致 */
+.ps-skills .skill-panel-back-row,
+.skill-detail--embedded .skill-panel-back-row {
+  padding: 0 0 4px;
+  margin-bottom: 4px;
+}

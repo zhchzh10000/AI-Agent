@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.wanji.know.mapper.AiDocumentsMapper">
+
+    <select id="selectDocById" resultType="map">
+        SELECT d.id, d.status, d.create_by, d.knowledge_id AS knowledgeId, d.title,
+               k.dept_id AS deptId
+        FROM ai_documents d
+        LEFT JOIN ai_knowledge k ON d.knowledge_id = k.id AND k.deleted = 0
+        WHERE d.id = #{id} AND d.deleted = 0
+    </select>
+
+    <update id="updateStatusById">
+        UPDATE ai_documents SET status = #{status} WHERE id = #{id} AND deleted = 0
+    </update>
+
+    <update id="updateStatusAndUpdateBy">
+        UPDATE ai_documents SET status = #{status}, update_by = #{updateBy}, update_time = NOW() WHERE id = #{id} AND deleted = 0
+    </update>
+
+    <update id="updatePreviewFields">
+        UPDATE ai_documents
+        SET preview_status = #{previewStatus},
+            html_path = #{htmlPath},
+            preview_error = #{previewError},
+            update_time = NOW()
+        WHERE id = #{id} AND deleted = 0
+    </update>
+</mapper>

@@ -1,0 +1,843 @@
+package com.wanji.system.service.impl;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Date;
+import java.util.List;
+import java.util.stream.Collectors;
+import jakarta.validation.Validator;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.CollectionUtils;
+import com.wanji.common.annotation.DataScope;
+import com.wanji.common.constant.UserConstants;
+import com.wanji.common.core.domain.entity.SysRole;
+import com.wanji.common.core.domain.entity.SysRole;
+import com.wanji.common.core.domain.entity.SysUser;
+import com.wanji.common.exception.ServiceException;
+import com.wanji.common.utils.SecurityUtils;
+import com.wanji.common.utils.StringUtils;
+import com.wanji.common.utils.bean.BeanValidators;
+import com.wanji.common.utils.spring.SpringUtils;
+import com.wanji.system.domain.SysPost;
+import com.wanji.system.domain.SysPost;
+import com.wanji.system.domain.SysUserPost;
+import com.wanji.system.domain.SysUserRole;
+import com.wanji.system.domain.vo.SysUserImportTemplateRequest;
+import com.wanji.system.domain.vo.SysUserImportVo;
+import com.wanji.system.mapper.SysPostMapper;
+import com.wanji.system.mapper.SysRoleMapper;
+import com.wanji.system.mapper.SysUserMapper;
+import com.wanji.system.mapper.SysUserPostMapper;
+import com.wanji.system.mapper.SysUserRoleMapper;
+import com.wanji.common.utils.poi.ExcelUtil;
+import com.wanji.system.service.ISysRoleService;
+import com.wanji.system.service.ISysConfigService;
+import com.wanji.system.service.ISysDeptService;
+import com.wanji.system.service.ISysUserService;
+import jakarta.servlet.http.HttpServletResponse;
+
+/**
+ * 用户 业务层处理
+ * 
+ * @author wanji
+ */
+@Service
+public class SysUserServiceImpl implements ISysUserService
+{
+    private static final Logger log = LoggerFactory.getLogger(SysUserServiceImpl.class);
+
+    @Autowired
+    private SysUserMapper userMapper;
+
+    @Autowired
+    private SysRoleMapper roleMapper;
+
+    @Autowired
+    private SysPostMapper postMapper;
+
+    @Autowired
+    private SysUserRoleMapper userRoleMapper;
+
+    @Autowired
+    private SysUserPostMapper userPostMapper;
+
+    @Autowired
+    private ISysConfigService configService;
+
+    @Autowired
+    private ISysDeptService deptService;
+
+    @Autowired
+    private ISysRoleService roleService;
+
+    @Autowired
+    protected Validator validator;
+
+    /**
+     * 根据条件分页查询用户列表
+     * 
+     * @param user 用户信息
+     * @return 用户信息集合信息
+     */
+    @Override
+    @DataScope(deptAlias = "d", userAlias = "u")
+    public List<SysUser> selectUserList(SysUser user)
+    {
+        return userMapper.selectUserList(user);
+    }
+
+    /**
+     * 根据条件分页查询已分配用户角色列表
+     * 
+     * @param user 用户信息
+     * @return 用户信息集合信息
+     */
+    @Override
+    @DataScope(deptAlias = "d", userAlias = "u")
+    public List<SysUser> selectAllocatedList(SysUser user)
+    {
+        return userMapper.selectAllocatedList(user);
+    }
+
+    /**
+     * 根据条件分页查询未分配用户角色列表
+     * 
+     * @param user 用户信息
+     * @return 用户信息集合信息
+     */
+    @Override
+    @DataScope(deptAlias = "d", userAlias = "u")
+    public List<SysUser> selectUnallocatedList(SysUser user)
+    {
+        return userMapper.selectUnallocatedList(user);
+    }
+
+    /**
+     * 通过用户名查询用户
+     * 
+     * @param userName 用户名
+     * @return 用户对象信息
+     */
+    @Override
+    public SysUser selectUserByUserName(String userName)
+    {
+        return userMapper.selectUserByUserName(userName);
+    }
+
+    /**
+     * 通过用户ID查询用户
+     * 
+     * @param userId 用户ID
+     * @return 用户对象信息
+     */
+    @Override
+    public SysUser selectUserById(Long userId)
+    {
+        return userMapper.selectUserById(userId);
+    }
+
+    /**
+     * 查询用户所属角色组
+     * 
+     * @param userName 用户名
+     * @return 结果
+     */
+    @Override
+    public String selectUserRoleGroup(String userName)
+    {
+        List<SysRole> list = roleMapper.selectRolesByUserName(userName);
+        if (CollectionUtils.isEmpty(list))
+        {
+            return StringUtils.EMPTY;
+        }
+        return list.stream().map(SysRole::getRoleName).collect(Collectors.joining(","));
+    }
+
+    /**
+     * 查询用户所属岗位组
+     * 
+     * @param userName 用户名
+     * @return 结果
+     */
+    @Override
+    public String selectUserPostGroup(String userName)
+    {
+        List<SysPost> list = postMapper.selectPostsByUserName(userName);
+        if (CollectionUtils.isEmpty(list))
+        {
+            return StringUtils.EMPTY;
+        }
+        return list.stream().map(SysPost::getPostName).collect(Collectors.joining(","));
+    }
+
+    /**
+     * 校验用户名称是否唯一
+     * 
+     * @param user 用户信息
+     * @return 结果
+     */
+    @Override
+    public boolean checkUserNameUnique(SysUser user)
+    {
+        Long userId = StringUtils.isNull(user.getUserId()) ? -1L : user.getUserId();
+        SysUser info = userMapper.checkUserNameUnique(user.getUserName());
+        if (StringUtils.isNotNull(info) && info.getUserId().longValue() != userId.longValue())
+        {
+            return UserConstants.NOT_UNIQUE;
+        }
+        return UserConstants.UNIQUE;
+    }
+
+    /**
+     * 校验手机号码是否唯一
+     *
+     * @param user 用户信息
+     * @return
+     */
+    @Override
+    public boolean checkPhoneUnique(SysUser user)
+    {
+        Long userId = StringUtils.isNull(user.getUserId()) ? -1L : user.getUserId();
+        SysUser info = userMapper.checkPhoneUnique(user.getPhonenumber());
+        if (StringUtils.isNotNull(info) && info.getUserId().longValue() != userId.longValue())
+        {
+            return UserConstants.NOT_UNIQUE;
+        }
+        return UserConstants.UNIQUE;
+    }
+
+    /**
+     * 校验email是否唯一
+     *
+     * @param user 用户信息
+     * @return
+     */
+    @Override
+    public boolean checkEmailUnique(SysUser user)
+    {
+        Long userId = StringUtils.isNull(user.getUserId()) ? -1L : user.getUserId();
+        SysUser info = userMapper.checkEmailUnique(user.getEmail());
+        if (StringUtils.isNotNull(info) && info.getUserId().longValue() != userId.longValue())
+        {
+            return UserConstants.NOT_UNIQUE;
+        }
+        return UserConstants.UNIQUE;
+    }
+
+    /**
+     * 校验用户是否允许操作
+     * 
+     * @param user 用户信息
+     */
+    @Override
+    public void checkUserAllowed(SysUser user)
+    {
+        if (StringUtils.isNotNull(user.getUserId()) && user.isAdmin())
+        {
+            throw new ServiceException("不允许操作超级管理员用户");
+        }
+    }
+
+    /**
+     * 校验用户是否有数据权限
+     * 
+     * @param userId 用户id
+     */
+    @Override
+    public void checkUserDataScope(Long userId)
+    {
+        if (!SecurityUtils.isAdmin())
+        {
+            SysUser user = new SysUser();
+            user.setUserId(userId);
+            List<SysUser> users = SpringUtils.getAopProxy(this).selectUserList(user);
+            if (StringUtils.isEmpty(users))
+            {
+                throw new ServiceException("没有权限访问用户数据！");
+            }
+        }
+    }
+
+    /**
+     * 新增保存用户信息
+     * 
+     * @param user 用户信息
+     * @return 结果
+     */
+    @Override
+    @Transactional
+    public int insertUser(SysUser user)
+    {
+        // 新增用户信息
+        int rows = userMapper.insertUser(user);
+        // 新增用户岗位关联
+        insertUserPost(user);
+        // 新增用户与角色管理
+        insertUserRole(user);
+        return rows;
+    }
+
+    /**
+     * 注册用户信息
+     * 
+     * @param user 用户信息
+     * @return 结果
+     */
+    @Override
+    public boolean registerUser(SysUser user)
+    {
+        return userMapper.insertUser(user) > 0;
+    }
+
+    /**
+     * 修改保存用户信息
+     * 
+     * @param user 用户信息
+     * @return 结果
+     */
+    @Override
+    @Transactional
+    public int updateUser(SysUser user)
+    {
+        Long userId = user.getUserId();
+        // 删除用户与角色关联
+        userRoleMapper.deleteUserRoleByUserId(userId);
+        // 新增用户与角色管理
+        insertUserRole(user);
+        // 删除用户与岗位关联
+        userPostMapper.deleteUserPostByUserId(userId);
+        // 新增用户与岗位管理
+        insertUserPost(user);
+        return userMapper.updateUser(user);
+    }
+
+    /**
+     * 用户授权角色
+     * 
+     * @param userId 用户ID
+     * @param roleIds 角色组
+     */
+    @Override
+    @Transactional
+    public void insertUserAuth(Long userId, Long[] roleIds)
+    {
+        userRoleMapper.deleteUserRoleByUserId(userId);
+        insertUserRole(userId, roleIds);
+    }
+
+    /**
+     * 修改用户状态
+     * 
+     * @param user 用户信息
+     * @return 结果
+     */
+    @Override
+    public int updateUserStatus(SysUser user)
+    {
+        return userMapper.updateUserStatus(user.getUserId(), user.getStatus());
+    }
+
+    /**
+     * 修改用户基本信息
+     * 
+     * @param user 用户信息
+     * @return 结果
+     */
+    @Override
+    public int updateUserProfile(SysUser user)
+    {
+        return userMapper.updateUser(user);
+    }
+
+    /**
+     * 修改用户头像
+     * 
+     * @param userId 用户ID
+     * @param avatar 头像地址
+     * @return 结果
+     */
+    @Override
+    public boolean updateUserAvatar(Long userId, String avatar)
+    {
+        return userMapper.updateUserAvatar(userId, avatar) > 0;
+    }
+
+    /**
+     * 更新用户登录信息（IP和登录时间）
+     * 
+     * @param userId 用户ID
+     * @param loginIp 登录IP地址
+     * @param loginDate 登录时间
+     * @return 结果
+     */
+    public void updateLoginInfo(Long userId, String loginIp, Date loginDate)
+    {
+        userMapper.updateLoginInfo(userId, loginIp, loginDate);
+    }
+
+    /**
+     * 重置用户密码
+     * 
+     * @param user 用户信息
+     * @return 结果
+     */
+    @Override
+    public int resetPwd(SysUser user)
+    {
+        return userMapper.resetUserPwd(user.getUserId(), user.getPassword());
+    }
+
+    /**
+     * 重置用户密码
+     * 
+     * @param userId 用户ID
+     * @param password 密码
+     * @return 结果
+     */
+    @Override
+    public int resetUserPwd(Long userId, String password)
+    {
+        return userMapper.resetUserPwd(userId, password);
+    }
+
+    /**
+     * 新增用户角色信息
+     * 
+     * @param user 用户对象
+     */
+    public void insertUserRole(SysUser user)
+    {
+        this.insertUserRole(user.getUserId(), user.getRoleIds());
+    }
+
+    /**
+     * 新增用户岗位信息
+     * 
+     * @param user 用户对象
+     */
+    public void insertUserPost(SysUser user)
+    {
+        Long[] posts = user.getPostIds();
+        if (StringUtils.isNotEmpty(posts))
+        {
+            // 新增用户与岗位管理
+            List<SysUserPost> list = new ArrayList<SysUserPost>(posts.length);
+            for (Long postId : posts)
+            {
+                SysUserPost up = new SysUserPost();
+                up.setUserId(user.getUserId());
+                up.setPostId(postId);
+                list.add(up);
+            }
+            userPostMapper.batchUserPost(list);
+        }
+    }
+
+    /**
+     * 新增用户角色信息
+     * 
+     * @param userId 用户ID
+     * @param roleIds 角色组
+     */
+    public void insertUserRole(Long userId, Long[] roleIds)
+    {
+        if (StringUtils.isNotEmpty(roleIds))
+        {
+            // 新增用户与角色管理
+            List<SysUserRole> list = new ArrayList<SysUserRole>(roleIds.length);
+            for (Long roleId : roleIds)
+            {
+                SysUserRole ur = new SysUserRole();
+                ur.setUserId(userId);
+                ur.setRoleId(roleId);
+                list.add(ur);
+            }
+            userRoleMapper.batchUserRole(list);
+        }
+    }
+
+    /**
+     * 通过用户ID删除用户
+     * 
+     * @param userId 用户ID
+     * @return 结果
+     */
+    @Override
+    @Transactional
+    public int deleteUserById(Long userId)
+    {
+        // 删除用户与角色关联
+        userRoleMapper.deleteUserRoleByUserId(userId);
+        // 删除用户与岗位表
+        userPostMapper.deleteUserPostByUserId(userId);
+        return userMapper.deleteUserById(userId);
+    }
+
+    /**
+     * 批量删除用户信息
+     * 
+     * @param userIds 需要删除的用户ID
+     * @return 结果
+     */
+    @Override
+    @Transactional
+    public int deleteUserByIds(Long[] userIds)
+    {
+        for (Long userId : userIds)
+        {
+            checkUserAllowed(new SysUser(userId));
+            checkUserDataScope(userId);
+        }
+        // 删除用户与角色关联
+        userRoleMapper.deleteUserRole(userIds);
+        // 删除用户与岗位关联
+        userPostMapper.deleteUserPost(userIds);
+        return userMapper.deleteUserByIds(userIds);
+    }
+
+    /**
+     * 导入用户数据
+     * 
+     * @param userList 用户数据列表
+     * @param isUpdateSupport 是否更新支持，如果已存在，则进行更新数据
+     * @param operName 操作用户
+     * @return 结果
+     */
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public String importUser(List<SysUser> userList, Boolean isUpdateSupport, String operName)
+    {
+        if (StringUtils.isNull(userList) || userList.size() == 0)
+        {
+            throw new ServiceException("导入用户数据不能为空！");
+        }
+        int successNum = 0;
+        int failureNum = 0;
+        StringBuilder successMsg = new StringBuilder();
+        StringBuilder failureMsg = new StringBuilder();
+        String initPassword = configService.selectConfigByKey("sys.user.initPassword");
+        if (StringUtils.isEmpty(initPassword))
+        {
+            throw new ServiceException("未配置系统初始密码（sys.user.initPassword），无法导入新用户");
+        }
+        for (SysUser user : userList)
+        {
+            try
+            {
+                if (StringUtils.isEmpty(user.getUserName()))
+                {
+                    throw new ServiceException("登录名称不能为空");
+                }
+                // 验证是否存在这个用户
+                SysUser u = userMapper.selectUserByUserName(user.getUserName());
+                if (StringUtils.isNull(u))
+                {
+                    if (user.getDeptId() == null || user.getDeptId() == 0)
+                    {
+                        throw new ServiceException("部门编号不能为空");
+                    }
+                    BeanValidators.validateWithException(validator, user);
+                    if (StringUtils.isNotEmpty(user.getPhonenumber()) && !checkPhoneUnique(user))
+                    {
+                        throw new ServiceException("手机号码已存在");
+                    }
+                    if (StringUtils.isNotEmpty(user.getEmail()) && !checkEmailUnique(user))
+                    {
+                        throw new ServiceException("邮箱账号已存在");
+                    }
+                    deptService.checkDeptDataScope(user.getDeptId());
+                    user.setPassword(SecurityUtils.encryptPassword(initPassword));
+                    if (StringUtils.isEmpty(user.getStatus()))
+                    {
+                        user.setStatus(UserConstants.NORMAL);
+                    }
+                    user.setCreateBy(operName);
+                    userMapper.insertUser(user);
+                    successNum++;
+                    successMsg.append("<br/>" + successNum + "、账号 " + user.getUserName() + " 导入成功");
+                }
+                else if (isUpdateSupport)
+                {
+                    BeanValidators.validateWithException(validator, user);
+                    checkUserAllowed(u);
+                    checkUserDataScope(u.getUserId());
+                    if (user.getDeptId() != null && user.getDeptId() != 0)
+                    {
+                        deptService.checkDeptDataScope(user.getDeptId());
+                    }
+                    else
+                    {
+                        user.setDeptId(u.getDeptId());
+                    }
+                    user.setUserId(u.getUserId());
+                    if (StringUtils.isNotEmpty(user.getPhonenumber()) && !checkPhoneUnique(user))
+                    {
+                        throw new ServiceException("手机号码已存在");
+                    }
+                    if (StringUtils.isNotEmpty(user.getEmail()) && !checkEmailUnique(user))
+                    {
+                        throw new ServiceException("邮箱账号已存在");
+                    }
+                    user.setUpdateBy(operName);
+                    userMapper.updateUser(user);
+                    successNum++;
+                    successMsg.append("<br/>" + successNum + "、账号 " + user.getUserName() + " 更新成功");
+                }
+                else
+                {
+                    failureNum++;
+                    failureMsg.append("<br/>" + failureNum + "、账号 " + user.getUserName() + " 已存在");
+                }
+            }
+            catch (Exception e)
+            {
+                failureNum++;
+                String msg = "<br/>" + failureNum + "、账号 " + user.getUserName() + " 导入失败：";
+                failureMsg.append(msg + e.getMessage());
+                log.error(msg, e);
+            }
+        }
+        if (failureNum > 0)
+        {
+            failureMsg.insert(0, "很抱歉，导入失败！共 " + failureNum + " 条数据格式不正确，错误如下：");
+            throw new ServiceException(failureMsg.toString());
+        }
+        else
+        {
+            successMsg.insert(0, "恭喜您，数据已全部导入成功！共 " + successNum + " 条，数据如下：");
+        }
+        return successMsg.toString();
+    }
+
+    private static final int IMPORT_TEMPLATE_ROW_COUNT = 50;
+
+    @Override
+    public void exportImportTemplate(HttpServletResponse response, SysUserImportTemplateRequest request)
+    {
+        if (request == null || request.getDeptId() == null)
+        {
+            throw new ServiceException("请选择归属部门");
+        }
+        if (request.getRoleIds() == null || request.getRoleIds().length == 0)
+        {
+            throw new ServiceException("请至少选择一个角色");
+        }
+        deptService.checkDeptDataScope(request.getDeptId());
+        roleService.checkRoleDataScope(request.getRoleIds());
+
+        com.wanji.common.core.domain.entity.SysDept dept = deptService.selectDeptById(request.getDeptId());
+        if (dept == null)
+        {
+            throw new ServiceException("部门不存在");
+        }
+        String postNames = resolvePostNames(request.getPostIds());
+        String postIdsStr = joinIds(request.getPostIds());
+        String roleNames = resolveRoleNames(request.getRoleIds());
+        String roleIdsStr = joinIds(request.getRoleIds());
+
+        List<SysUserImportVo> rows = new ArrayList<>();
+        for (int i = 0; i < IMPORT_TEMPLATE_ROW_COUNT; i++)
+        {
+            SysUserImportVo row = new SysUserImportVo();
+            row.setDeptId(request.getDeptId());
+            row.setDeptName(dept.getDeptName());
+            row.setPostNames(postNames);
+            row.setPostIds(postIdsStr);
+            row.setRoleNames(roleNames);
+            row.setRoleIds(roleIdsStr);
+            rows.add(row);
+        }
+        ExcelUtil<SysUserImportVo> util = new ExcelUtil<>(SysUserImportVo.class);
+        util.exportExcel(response, rows, "用户数据",
+                "说明：请填写登录名称、用户昵称、性别等列；部门/岗位/角色列已由系统预填，请勿修改。");
+    }
+
+    @Override
+    @Transactional(rollbackFor = Exception.class)
+    public String importUserVo(List<SysUserImportVo> rows, Boolean isUpdateSupport, String operName)
+    {
+        if (StringUtils.isNull(rows) || rows.isEmpty())
+        {
+            throw new ServiceException("导入用户数据不能为空！");
+        }
+        List<SysUserImportVo> dataRows = rows.stream()
+                .filter(r -> r != null && StringUtils.isNotEmpty(r.getUserName()))
+                .collect(Collectors.toList());
+        if (dataRows.isEmpty())
+        {
+            throw new ServiceException("未检测到有效数据行，请填写登录名称");
+        }
+        int successNum = 0;
+        int failureNum = 0;
+        StringBuilder successMsg = new StringBuilder();
+        StringBuilder failureMsg = new StringBuilder();
+        String initPassword = configService.selectConfigByKey("sys.user.initPassword");
+        if (StringUtils.isEmpty(initPassword))
+        {
+            throw new ServiceException("未配置系统初始密码（sys.user.initPassword），无法导入新用户");
+        }
+        for (SysUserImportVo row : dataRows)
+        {
+            try
+            {
+                SysUser user = toSysUserFromImportRow(row);
+                if (StringUtils.isEmpty(user.getNickName()))
+                {
+                    throw new ServiceException("用户昵称不能为空");
+                }
+                if (user.getDeptId() == null || user.getDeptId() == 0)
+                {
+                    throw new ServiceException("模板缺少部门编号，请重新下载模板");
+                }
+                if (user.getRoleIds() == null || user.getRoleIds().length == 0)
+                {
+                    throw new ServiceException("模板缺少角色编号，请重新下载模板");
+                }
+                deptService.checkDeptDataScope(user.getDeptId());
+                roleService.checkRoleDataScope(user.getRoleIds());
+
+                SysUser existing = userMapper.selectUserByUserName(user.getUserName());
+                if (StringUtils.isNull(existing))
+                {
+                    BeanValidators.validateWithException(validator, user);
+                    if (StringUtils.isNotEmpty(user.getPhonenumber()) && !checkPhoneUnique(user))
+                    {
+                        throw new ServiceException("手机号码已存在");
+                    }
+                    if (StringUtils.isNotEmpty(user.getEmail()) && !checkEmailUnique(user))
+                    {
+                        throw new ServiceException("邮箱账号已存在");
+                    }
+                    user.setPassword(SecurityUtils.encryptPassword(initPassword));
+                    user.setStatus(UserConstants.NORMAL);
+                    user.setCreateBy(operName);
+                    insertUser(user);
+                    successNum++;
+                    successMsg.append("<br/>").append(successNum).append("、账号 ").append(user.getUserName()).append(" 导入成功");
+                }
+                else if (Boolean.TRUE.equals(isUpdateSupport))
+                {
+                    BeanValidators.validateWithException(validator, user);
+                    checkUserAllowed(existing);
+                    checkUserDataScope(existing.getUserId());
+                    user.setUserId(existing.getUserId());
+                    if (StringUtils.isNotEmpty(user.getPhonenumber()) && !checkPhoneUnique(user))
+                    {
+                        throw new ServiceException("手机号码已存在");
+                    }
+                    if (StringUtils.isNotEmpty(user.getEmail()) && !checkEmailUnique(user))
+                    {
+                        throw new ServiceException("邮箱账号已存在");
+                    }
+                    user.setUpdateBy(operName);
+                    updateUser(user);
+                    successNum++;
+                    successMsg.append("<br/>").append(successNum).append("、账号 ").append(user.getUserName()).append(" 更新成功");
+                }
+                else
+                {
+                    failureNum++;
+                    failureMsg.append("<br/>").append(failureNum).append("、账号 ").append(user.getUserName()).append(" 已存在");
+                }
+            }
+            catch (Exception e)
+            {
+                failureNum++;
+                String account = row.getUserName() != null ? row.getUserName() : "未知";
+                String msg = "<br/>" + failureNum + "、账号 " + account + " 导入失败：";
+                failureMsg.append(msg).append(e.getMessage());
+                log.error(msg, e);
+            }
+        }
+        if (failureNum > 0)
+        {
+            failureMsg.insert(0, "很抱歉，导入失败！共 " + failureNum + " 条数据有误，错误如下：");
+            throw new ServiceException(failureMsg.toString());
+        }
+        successMsg.insert(0, "恭喜您，数据已全部导入成功！共 " + successNum + " 条，数据如下：");
+        return successMsg.toString();
+    }
+
+    private SysUser toSysUserFromImportRow(SysUserImportVo row)
+    {
+        SysUser user = new SysUser();
+        user.setUserName(StringUtils.trim(row.getUserName()));
+        user.setNickName(StringUtils.trim(row.getNickName()));
+        user.setSex(StringUtils.isNotEmpty(row.getSex()) ? row.getSex() : "2");
+        user.setPhonenumber(StringUtils.trim(row.getPhonenumber()));
+        user.setEmail(StringUtils.trim(row.getEmail()));
+        user.setDeptId(row.getDeptId());
+        user.setPostIds(parseIdArray(row.getPostIds()));
+        user.setRoleIds(parseIdArray(row.getRoleIds()));
+        return user;
+    }
+
+    private static Long[] parseIdArray(String raw)
+    {
+        if (StringUtils.isEmpty(raw))
+        {
+            return new Long[0];
+        }
+        String[] parts = raw.split("[,，]");
+        List<Long> ids = new ArrayList<>();
+        for (String part : parts)
+        {
+            if (StringUtils.isNotEmpty(part))
+            {
+                ids.add(Long.valueOf(part.trim()));
+            }
+        }
+        return ids.toArray(new Long[0]);
+    }
+
+    private static String joinIds(Long[] ids)
+    {
+        if (ids == null || ids.length == 0)
+        {
+            return "";
+        }
+        return Arrays.stream(ids).map(String::valueOf).collect(Collectors.joining(","));
+    }
+
+    private String resolvePostNames(Long[] postIds)
+    {
+        if (postIds == null || postIds.length == 0)
+        {
+            return "";
+        }
+        List<String> names = new ArrayList<>();
+        for (Long postId : postIds)
+        {
+            SysPost post = postMapper.selectPostById(postId);
+            if (post == null || !"0".equals(post.getStatus()))
+            {
+                throw new ServiceException("岗位不存在或已停用：" + postId);
+            }
+            names.add(post.getPostName());
+        }
+        return String.join("、", names);
+    }
+
+    private String resolveRoleNames(Long[] roleIds)
+    {
+        if (roleIds == null || roleIds.length == 0)
+        {
+            return "";
+        }
+        List<String> names = new ArrayList<>();
+        for (Long roleId : roleIds)
+        {
+            SysRole role = roleMapper.selectRoleById(roleId);
+            if (role == null || !"0".equals(role.getStatus()))
+            {
+                throw new ServiceException("角色不存在或已停用：" + roleId);
+            }
+            names.add(role.getRoleName());
+        }
+        return String.join("、", names);
+    }
+}

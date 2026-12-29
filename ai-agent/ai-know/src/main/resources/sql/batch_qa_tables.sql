@@ -1,0 +1,76 @@
+-- 批量测试问答（评测）专用表；与线上一对一聊天消息表隔离
+-- 部署前在项目库执行一次
+
+CREATE TABLE IF NOT EXISTS batch_qa_task (
+    id              BIGINT       NOT NULL AUTO_INCREMENT COMMENT '主键',
+    name            VARCHAR(256)          DEFAULT NULL COMMENT '任务名称',
+    agent_id        BIGINT                DEFAULT NULL COMMENT '智能体ID',
+    agent_unique_key VARCHAR(128) NOT NULL COMMENT '智能体 uniqueKey',
+    knowledge_ids_json TEXT       NOT NULL COMMENT '选中知识库 ID 列表 JSON',
+    enable_web_search TINYINT(1) NOT NULL DEFAULT 0 COMMENT '是否联网',
+    model_ids_json  TEXT         NOT NULL COMMENT 'ai_model.id 列表 JSON，空数组表示使用默认聊天模型',
+    questions_json  MEDIUMTEXT   NOT NULL COMMENT '题目列表 JSON 数组',
+    question_count  INT          NOT NULL DEFAULT 0 COMMENT '题目数量',
+    status          VARCHAR(32)  NOT NULL DEFAULT 'ready' COMMENT 'draft/ready',
+    del_flag        CHAR(1)      NOT NULL DEFAULT '0' COMMENT '0正常 1删除',
+    create_by       VARCHAR(64)           DEFAULT NULL,
+    create_time     DATETIME              DEFAULT NULL,
+    update_by       VARCHAR(64)           DEFAULT NULL,
+    update_time     DATETIME              DEFAULT NULL,
+    remark          VARCHAR(500)          DEFAULT NULL,
+    PRIMARY KEY (id),
+    KEY idx_batch_task_create_time (create_time)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='批量评测任务母本';
+
+CREATE TABLE IF NOT EXISTS batch_qa_run (
+    id              BIGINT       NOT NULL AUTO_INCREMENT COMMENT '执行记录 run_id',
+    task_id         BIGINT       NOT NULL COMMENT '任务ID',
+    snapshot_json   MEDIUMTEXT   NOT NULL COMMENT '开跑时配置快照 JSON',
+    status          VARCHAR(32)  NOT NULL DEFAULT 'queued' COMMENT 'queued/running/succeeded/partial_failed/aborted',
+    total_items     INT          NOT NULL DEFAULT 0 COMMENT '计划明细数',
+    done_count      INT          NOT NULL DEFAULT 0,
+    success_count   INT          NOT NULL DEFAULT 0,
+    fail_count      INT          NOT NULL DEFAULT 0,
+    cancel_requested TINYINT(1)  NOT NULL DEFAULT 0 COMMENT '请求终止',
+    started_at      DATETIME              DEFAULT NULL,
+    finished_at     DATETIME              DEFAULT NULL,
+    error_summary   VARCHAR(2000)         DEFAULT NULL,
+    create_by       VARCHAR(64)           DEFAULT NULL,
+    create_time     DATETIME              DEFAULT NULL,
+    update_by       VARCHAR(64)           DEFAULT NULL,
+    update_time     DATETIME              DEFAULT NULL,
+    PRIMARY KEY (id),
+    KEY idx_batch_run_task (task_id),
+    KEY idx_batch_run_status (status),
+    KEY idx_batch_run_create_time (create_time)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='批量评测执行记录';
+
+CREATE TABLE IF NOT EXISTS batch_qa_item (
+    id                BIGINT       NOT NULL AUTO_INCREMENT,
+    run_id            BIGINT       NOT NULL,
+    task_id           BIGINT                DEFAULT NULL,
+    seq               INT          NOT NULL COMMENT '题号 1..N',
+    variant_idx       INT          NOT NULL DEFAULT 0 COMMENT '同一题多模型时下标 0..M-1',
+    question          TEXT         NOT NULL,
+    answer            MEDIUMTEXT            DEFAULT NULL,
+    model             VARCHAR(256) NOT NULL DEFAULT '' COMMENT '实际模型展示名',
+    ai_model_id       BIGINT                DEFAULT NULL COMMENT 'ai_model.id，默认模型为 NULL',
+    enable_web_search TINYINT(1)   NOT NULL DEFAULT 0,
+    agent_unique_key  VARCHAR(128)          DEFAULT NULL,
+    knowledge_snapshot TEXT                 DEFAULT NULL COMMENT '知识库 ID 列表 JSON',
+    started_at        DATETIME              DEFAULT NULL,
+    ended_at          DATETIME              DEFAULT NULL,
+    latency_ms        BIGINT                DEFAULT NULL,
+    status            VARCHAR(32)  NOT NULL DEFAULT 'pending' COMMENT 'pending/success/failed/skipped/cancelled/timeout',
+    error_message     VARCHAR(2000)         DEFAULT NULL,
+    references_json   MEDIUMTEXT            DEFAULT NULL COMMENT '结构化参考来源 JSON（与聊天 references 一致）',
+    rating_score      TINYINT               DEFAULT NULL COMMENT '人工评分 1-10（与强反馈一致：<6 不满意，6-8 满意，9-10 特别满意）',
+    rating_comment    VARCHAR(2000)         DEFAULT NULL COMMENT '评分备注',
+    rated_at          DATETIME              DEFAULT NULL,
+    rated_by          VARCHAR(64)           DEFAULT NULL,
+    create_time       DATETIME              DEFAULT NULL,
+    update_time       DATETIME              DEFAULT NULL,
+    PRIMARY KEY (id),
+    UNIQUE KEY uk_run_seq_variant (run_id, seq, variant_idx),
+    KEY idx_batch_item_run (run_id)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='批量评测明细';

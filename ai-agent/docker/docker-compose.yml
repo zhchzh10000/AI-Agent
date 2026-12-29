@@ -1,0 +1,192 @@
+# ai-agent 完整部署示例
+#
+# 包含：后端、前端、MySQL、Redis、Elasticsearch（内置 analysis-ik）
+#
+# 使用前：
+#   安装 Python bcrypt 包后执行 python3 init-env.py，详见根目录 README
+#
+# 在 ai-agent/docker 目录执行：
+#   docker compose up -d --build
+#
+# 注意：
+# - MySQL 首次启动时会自动执行 ./init 下的初始化 SQL；已有 mysql-data 卷不会重复执行。
+# - MySQL / Redis / Elasticsearch 默认不暴露宿主机端口，仅供 Compose 网络内访问。
+# - 如需使用外部中间件，修改 .env 中的 DB_URL、REDIS_HOST、ELASTICSEARCH_URIS，
+#   并移除或注释对应的 mysql / redis / elasticsearch 服务。
+# - 工作区数据保存在命名卷 ai-agent-data 中；生产环境建议改为宿主机目录挂载并做备份。
+
+name: ai-agent
+
+services:
+  mysql:
+    image: mysql:8.0
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?请在 .env 中设置 DB_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${DB_NAME:-ai_agent}
+      MYSQL_USER: ${DB_USERNAME:-ai_agent}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?请在 .env 中设置 DB_PASSWORD}
+      TZ: Asia/Shanghai
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_general_ci
+      - --default-time-zone=+08:00
+    volumes:
+      - mysql-data:/var/lib/mysql
+      # 空库首次启动时按文件名顺序执行 初始化 SQL
+      - ./init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u\"$$MYSQL_USER\" -p\"$$MYSQL_PASSWORD\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 40s
+    # 调试时可只暴露到本机，生产不要直接开放 3306
+    # ports:
+    #   - "127.0.0.1:3306:3306"
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?请在 .env 中设置 REDIS_PASSWORD}
+      TZ: Asia/Shanghai
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --requirepass
+      - "${REDIS_PASSWORD:?请在 .env 中设置 REDIS_PASSWORD}"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    # ports:
+    #   - "127.0.0.1:6379:6379"
+    restart: unless-stopped
+
+  elasticsearch:
+    image: ai-agent-es:9.2.3-ik
+    build:
+      context: ./elasticsearch
+    environment:
+      discovery.type: single-node
+      # 仅用于受信任的内网 Compose 环境；如暴露到宿主机，请开启安全认证
+      xpack.security.enabled: "false"
+      xpack.security.enrollment.enabled: "false"
+      bootstrap.memory_lock: "true"
+      ES_JAVA_OPTS: ${ES_JAVA_OPTS:--Xms1g -Xmx1g}
+      TZ: Asia/Shanghai
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    volumes:
+      - es-data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS 'http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=5s' >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 90s
+    # ports:
+    #   - "127.0.0.1:9200:9200"
+    restart: unless-stopped
+
+  executor:
+    # 可选远程沙箱执行器：docker compose --profile sandbox up -d
+    # 不启用 profile 时，backend 继续使用本地执行器。
+    profiles: ["sandbox"]
+    image: ${EXECUTOR_IMAGE:-agent-office-executor:latest}
+    environment:
+      AO_EXECUTOR_RUNTIME: docker
+      AO_EXECUTOR_TOKEN: ${WANJI_AGENT_WORKBENCH_EXECUTOR_TOKEN:-}
+      AO_DOCKER_HOST: unix:///var/run/docker.sock
+      AO_DOCKER_IMAGE: ${EXECUTOR_RUNNER_IMAGE:-ai-agent-runner:latest}
+      AO_DOCKER_NETWORK: ${EXECUTOR_DOCKER_NETWORK:-none}
+      AO_EXECUTOR_MAX_SANDBOXES: ${EXECUTOR_MAX_SANDBOXES:-50}
+      AO_EXECUTOR_IDLE_MINUTES: ${EXECUTOR_IDLE_MINUTES:-60}
+      TZ: Asia/Shanghai
+    volumes:
+      # DockerRuntime 需要创建/exec/删除沙箱容器；生产建议使用 rootless Docker 或 socket proxy
+      - /var/run/docker.sock:/var/run/docker.sock
+    # 执行器以 UID 10001 运行，必须加入宿主机 docker.sock 的组才能访问
+    # 用 stat -c '%g' /var/run/docker.sock 获取实际 GID 后写入 .env
+    group_add:
+      - "${DOCKER_SOCKET_GID:-999}"
+    expose:
+      - "8090"
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8090'"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+
+  backend:
+    build:
+      # 默认 standalone：只拷贝 ai-agent 目录，使用 docker/fork-artifacts 预置产物。
+      # 如果构建上下文是完整仓库根目录，在 .env 中设置：
+      # BACKEND_BUILD_CONTEXT=../..
+      # BACKEND_BUILD_DOCKERFILE=ai-agent/docker/Dockerfile.backend
+      context: ${BACKEND_BUILD_CONTEXT:-..}
+      dockerfile: ${BACKEND_BUILD_DOCKERFILE:-docker/Dockerfile.backend.standalone}
+    image: ai-agent-backend:latest
+    env_file:
+      - ${AI_AGENT_ENV_FILE:-.env}
+    environment:
+      # 工作区根目录，必须与 application.yml 中的 wanji.profile 保持一致
+      WANJI_PROFILE: /data/ai-agent/data
+      TZ: Asia/Shanghai
+      # 容器内固定使用 Compose 服务名；使用外部中间件时在 .env 中覆盖对应变量
+      SPRING_DATASOURCE_DRUID_MASTER_URL: ${DB_URL:?请在 .env 中设置 DB_URL}
+      SPRING_DATASOURCE_DRUID_MASTER_USERNAME: ${DB_USERNAME:-ai_agent}
+      SPRING_DATASOURCE_DRUID_MASTER_PASSWORD: ${DB_PASSWORD:?请在 .env 中设置 DB_PASSWORD}
+      SPRING_DATA_REDIS_HOST: ${REDIS_HOST:-redis}
+      SPRING_DATA_REDIS_PORT: ${REDIS_PORT:-6379}
+      SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:?请在 .env 中设置 REDIS_PASSWORD}
+      SPRING_DATA_REDIS_DATABASE: ${REDIS_DATABASE:-0}
+      SPRING_ELASTICSEARCH_URIS: ${ELASTICSEARCH_URIS:-http://elasticsearch:9200}
+      WANJI_AGENT_WORKBENCH_EXTERNAL_SKILLS_DIR: /opt/ai-agent/skills
+      TOKEN_SECRET: ${TOKEN_SECRET:?请在 .env 中设置 TOKEN_SECRET}
+      DRUID_LOGIN_USERNAME: ${DRUID_LOGIN_USERNAME:-wanji}
+      DRUID_LOGIN_PASSWORD: ${DRUID_LOGIN_PASSWORD:?请在 .env 中设置 DRUID_LOGIN_PASSWORD}
+    volumes:
+      - ai-agent-data:/data/ai-agent
+      - ${EXTERNAL_SKILLS_DIR:-./external-skills}:/opt/ai-agent/skills:ro
+    # 前端通过 Docker 网络访问 backend，通常无需对外暴露；调试时可打开
+    # ports:
+    #   - "8001:8001"
+    expose:
+      - "8001"
+    shm_size: "1gb"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ../../ai-agent-web
+      dockerfile: docker/Dockerfile
+    image: ai-agent-web:latest
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8080}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  ai-agent-data:
+  mysql-data:
+  redis-data:
+  es-data:

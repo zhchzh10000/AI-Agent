@@ -1,0 +1,372 @@
+# 项目相关配置
+wanji:
+  # 名称
+  name: wanji
+  # 版本
+  version: 3.9.1
+  # 版权年份
+  copyrightYear: 2026
+  # 上传根目录（仅磁盘路径）；与 resource-prefix 无关
+  # macOS 本机运行时，Windows 路径 D:/temp/... 无 D: 盘会被当作相对路径拼到工作目录下，
+  # 导致 "Operation not permitted"。改用外置卷上的可写目录。
+  # 部署到 Linux/Windows 时请按环境覆盖（-Dwanji.profile=... 或改回对应路径）。
+  profile: /Volumes/Samsung_T9/ai-agent-uploadPath
+  # 上传文件对外访问的 URL 前缀（须与前端访问路径一致，如固定 /profile）。不配置默认为 /profile。
+  resource-prefix: /profile
+  # 技能创建工作区：{profile}/skill-workspace/{技能名}/（与库中 name 唯一对应），含 references、scripts、SKILL.md
+  # 外部技能根目录：每个一级子目录需包含 SKILL.md，容器内默认只读挂载
+  agent:
+    workbench:
+      external-skills-dir: /opt/ai-agent/skills
+      # 远程沙箱执行器；留空使用本地执行，配置后自动改用远程执行
+      executor-url: ${WANJI_AGENT_WORKBENCH_EXECUTOR_URL:}
+      executor-token: ${WANJI_AGENT_WORKBENCH_EXECUTOR_TOKEN:}
+      executor-workdir-prefix: data/ws
+      executor-sync-skills: true
+      # SSE 断开后延迟取消运行；刷新页面后 active-run/events 轮询会自动续租
+      disconnect-grace-seconds: ${WANJI_AGENT_WORKBENCH_DISCONNECT_GRACE_SECONDS:300}
+      disconnect-check-interval-ms: ${WANJI_AGENT_WORKBENCH_DISCONNECT_CHECK_INTERVAL_MS:15000}
+  schedule:
+    # 工作模式定时任务总开关；默认关闭，QA/CSO 通过后开启
+    work-enabled: ${WANJI_SCHEDULE_WORK_ENABLED:false}
+    # 自然语言创建（提议与确认）；依赖 work-enabled，默认关闭
+    nl-create-enabled: ${WANJI_SCHEDULE_NL_CREATE_ENABLED:false}
+    proposal-ttl-minutes: ${WANJI_SCHEDULE_PROPOSAL_TTL_MINUTES:1440}
+    max-pending-proposals-per-user: ${WANJI_SCHEDULE_MAX_PENDING_PROPOSALS_PER_USER:10}
+  # 获取ip地址开关
+  addressEnabled: false
+  # 验证码类型 math 数字计算 char 字符验证
+  captchaType: math
+  # 飞书 H5 网页语音 JSAPI（与外部渠道「绑定智能体」无关；与 IM 机器人可共用同一飞书 App 凭据）
+  feishu-h5:
+    app-id:
+    app-secret:
+    # 可选：从外部渠道表只读 App 凭据（不要求聊天页智能体 = 渠道绑定智能体）
+    channel-id:
+
+# 开发环境配置
+server:
+  # 服务器的HTTP端口，默认为8080
+  port: 8001
+  forward-headers-strategy: framework
+  servlet:
+    # 应用的访问路径
+    context-path: /
+  tomcat:
+    # tomcat的URI编码
+    uri-encoding: UTF-8
+    # 连接数满后的排队数，默认为100
+    accept-count: 1000
+    threads:
+      # tomcat最大线程数，默认为200
+      max: 800
+      # Tomcat启动初始化的线程数，默认值10
+      min-spare: 100
+
+# 日志配置
+logging:
+  level:
+    com.wanji: debug
+    org.springframework: warn
+
+# 用户配置
+user:
+  password:
+    # 密码最大错误次数
+    maxRetryCount: 5
+    # 密码锁定时间（默认10分钟）
+    lockTime: 10
+
+# Spring配置
+spring:
+  # 资源信息
+  messages:
+    # 国际化资源文件路径
+    basename: i18n/messages
+  profiles:
+    active: druid
+  # 文件上传
+  servlet:
+    multipart:
+      # 单个文件大小
+      max-file-size: 1024MB
+      # 设置总上传的文件大小
+      max-request-size: 2048MB
+  # 服务模块
+  devtools:
+    restart:
+      # 热部署开关
+      enabled: false
+  data:
+    # redis 配置
+    redis:
+      # 地址（Docker 部署由 SPRING_DATA_REDIS_HOST 覆盖）
+      host: ${SPRING_DATA_REDIS_HOST:localhost}
+      # 端口，默认为6379
+      port: ${SPRING_DATA_REDIS_PORT:6379}
+      # 数据库索引（本地/默认用 0，不与线上 9 冲突）
+      database: ${SPRING_DATA_REDIS_DATABASE:0}
+      # 密码（生产必须通过环境变量或外部配置注入）
+      password: ${SPRING_DATA_REDIS_PASSWORD:}
+      # 连接超时时间
+      timeout: 10s
+      lettuce:
+        pool:
+          # 连接池中的最小空闲连接
+          min-idle: 0
+          # 连接池中的最大空闲连接
+          max-idle: 8
+          # 连接池的最大数据库连接数
+          max-active: 8
+          # #连接池最大阻塞等待时间（使用负值表示没有限制）
+          max-wait: -1ms
+  # Elasticsearch 配置
+  elasticsearch:
+    # Elasticsearch 服务地址（集群用逗号分隔；Docker 部署由 SPRING_ELASTICSEARCH_URIS 覆盖）
+    uris: ${SPRING_ELASTICSEARCH_URIS:http://localhost:9200}
+    # 连接超时（默认 1s)
+    connection-timeout: 10s
+    # 读超时（未配置走 Spring Boot 默认 30s；单节点/多索引 knn 混合检索易超 30s 被判空，放宽兜底）
+    socket-timeout: 180s
+
+# token配置
+token:
+  # 令牌自定义标识
+  header: Authorization
+  # 令牌密钥（HS512，生产必须通过环境变量注入，建议 64 字符以上）
+  secret: ${TOKEN_SECRET:}
+  # 令牌有效期（24小时）
+  expireTime: 1440
+
+# MyBatis Plus配置
+mybatis-plus:
+  # 搜索指定包别名
+  typeAliasesPackage: com.wanji.**.domain
+  # 配置mapper的扫描，找到所有的mapper.xml映射文件
+  mapperLocations: classpath*:mapper/**/*Mapper.xml
+  # 加载全局的配置文件
+  configLocation: classpath:mybatis/mybatis-config.xml
+
+# PageHelper分页插件
+pagehelper:
+  helperDialect: mysql
+  supportMethodsArguments: true
+  params: count=countSql
+
+# Springdoc配置
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    enabled: true
+    path: /swagger-ui.html
+    tags-sorter: alpha
+  group-configs:
+    - group: 'default'
+      display-name: '知识库管理模块'
+      paths-to-match: '/**'
+      packages-to-scan: com.wanji.web.controller.know
+
+# 防盗链配置
+referer:
+  # 防盗链开关
+  enabled: false
+  # 允许的域名列表
+  allowed-domains: localhost,127.0.0.1,wanji.vip,www.wanji.vip
+
+# 防止XSS攻击
+xss:
+  # 过滤开关
+  enabled: true
+  # 排除链接（多个用逗号分隔）
+  excludes: /system/notice
+  # 匹配链接
+  urlPatterns: /system/*,/monitor/*,/tool/*
+
+# 图片 OCR：仅通过模型管理中的 Image2Text 大模型识别（知识库图片、PDF 扫描页、聊天附件共用）。
+ai:
+  chat:
+    # 单用户最多同时发起的会话请求数（含流式与非流式），默认 2
+    max-concurrent-per-user: 2
+  image:
+    # 图片 Media 预处理（读取/解码/缩放）并发上限；与 OCR 并发限制相互独立
+    preprocess-max-concurrent: 2
+  ocr:
+    # 固定 prompt（非空则关闭自动选择，始终用这一条）
+    # vision-prompt: "<image>\n<|grounding|>Convert the document to markdown."
+    # 是否按图片特征自动选 prompt（默认 true）
+    vision-prompt-auto: true
+    # 文档类：扫描件、PDF 页、表格截图
+    vision-prompt-document: "<image>\n<|grounding|>Convert the document to markdown."
+    # 场景类：效果图、路牌、透视地面字、照片
+    vision-prompt-scene: "<image>\nFree OCR."
+    # OCR 前图片最大边长（像素）；≤0 不缩放
+    image-max-dimension: 2048
+    # 同时进行 OCR 的并发数（PDF 多页 + 附件图片共用）；建议与 pool.max-size 同量级，否则池子跑不满或信号量限死
+    max-concurrent: 10
+    # PDF 扫描页并行 OCR：同时在飞的单页渲染图数量，≤0 时等同 max-concurrent，防止大图积压 OOM
+    max-pages-in-flight: 0
+    # 是否对无文本页并行调用多模态/ OCR（渲染仍在主线程顺序执行）
+    parallel-pages-enabled: true
+    # fail-document：单页失败整文档失败；skip-page：跳过该页
+    page-failure-policy: fail-document
+    pool:
+      core-size: 8
+      max-size: 10
+      queue-capacity: 100
+    # PDF 扫描页 Vision 请求 JPEG 体积上限（字节），避免超过 Jackson 默认 20MB 字符串限制
+    pdf-vision-max-bytes: 3500000
+  kb:
+    es:
+      # 每批 bulk 条数（过大可能触发 ES 请求体/内存限制，请结合压测调整）
+      bulk-size: 50
+      # 每批调用嵌入模型的条数（可 ≤ bulk-size）
+      embed-batch-size: 50
+    # 知识库 Excel（xls/xlsx）结构化解析：POI 读表入库，不向量化 LibreOffice PDF；配合 bge-m3 可适当调 chunk-max-chars
+    excel:
+      max-rows-per-sheet: 50000
+      max-columns: 256
+      max-chars-per-row: 8000
+      max-chunks-per-document: 512
+      chunk-max-chars: 3800
+      sheet-max-chars: 600000
+    # 知识库智能分块（PDF/Office 共用 KbSmartSegmenter）的单 chunk 兜底上限（字符）。
+    # 兜底把所有块类型（含整块保留的超大表格、无标点无换行的超长段）压到该长度内，
+    # 防止单 chunk 超过 embedding 模型上下文（bge-m3=8192 token）；比硬上限(3000)大即可。
+    segment:
+      max-chunk-chars: 8000
+  model:
+    api-url: ${AI_MODEL_API_URL:}
+    provider-name: ollama
+    model-name: "bge-m3"
+    model-type: embedding
+    # 模型底层 HTTP 调用（OCR 视觉 / Ollama 嵌入等）读超时（秒）；默认 300。
+    # 防止底层无超时的调用把文档处理 worker 线程永久挂死（in-flight 槽位被占满、调度整夜停死的 wedged 事故）。
+    http-read-timeout-seconds: 300
+  # Conversation-Aware RAG 回合规划与上下文预算（前缀 ai.chat-turn，对应 ChatTurnConfig）。
+  # 注意：原 doc.chat-turn 块已并入此处（原前缀不匹配从未生效），以后只在这里调。
+  chat-turn:
+    enabled: true
+    # KB+联网检索合计等待上限（秒）；ES 慢（单节点/多索引 knn）时调大，否则慢而成功的检索被判空返回。
+    retrieval-timeout-seconds: 60
+    # 主超时触发后，再等未完成 KB 结果的宽限秒数（避免查出被丢弃）
+    retrieval-timeout-grace-seconds: 10
+    new-topic-history-turns: 0
+    max-history-turns: 4
+    kb-budget-chars: 6000
+    kb-budget-context-ratio: 0.45
+    kb-budget-max-chars: 100000
+    attachment-budget-min-ratio: 0.35
+    attachment-budget-context-ratio: 0.6
+    attachment-budget-max-chars: 400000
+    attachment-truncate-keep-chars: 4000
+    attachment-retrieval-fallback-threshold: 200000
+    # 附件意图识别：本地 vLLM 在 3s 内基本回不来，LLM 识别每次都卡满超时后退化规则，
+    # 既浪费 ~3s 首字延迟又无收益（规则回退对 PURE_ATTACHMENT/TEMPLATE_FILL 等判定已够用）。
+    # 故默认关闭 LLM 识别、走纯规则；如换上响应快的模型可再开 use-llm: true。
+    attachment-intent-detect:
+      enabled: true
+      use-llm: false
+    template-field-concurrency: 5
+    template-field-max: 30
+    context-reserve-chars: 8192
+    history-budget-chars: 4000
+    history-budget-context-ratio: 0.20
+    history-budget-max-chars: 32000
+    working-set-max-docs: 5
+    max-kb-documents: 10
+    idle-new-topic-minutes: 0  # 关闭「30分钟无活动自动新话题」；新话题仅由用户手动触发
+    # LLM 查询改写（默认关；开知识库时不调用，避免检索前多等一轮 Chat 模型）
+    query-rewrite:
+      enabled: false
+      history-turns: 3
+      timeout-ms: 3000
+      per-message-max-chars: 600
+    # 设备感知检索：问题指明设备（贴片机/印刷机/回流炉/AOI）时，只检索该设备的资料。
+    # 与句子溯源无关；识别不到设备词或知识库无设备标签时完全 no-op。
+    device-aware-retrieval:
+      enabled: false
+      # 灰度范围，空=不限制；先只对设备故障库 + agent 80 生效
+      agent-ids: [80]
+#      knowledge-ids: [2112820206842441730]
+      # empty=过滤后为空不再用其他设备补位；fallback=回退未过滤结果
+      empty-strategy: empty
+      # 模板字段逐字段检索默认不启用，避免影响模板填充
+      apply-to-template-fields: false
+      vocabulary-cache-seconds: 600
+    # 历史压缩：近 N 轮原文 + 更早摘要
+    history-compaction:
+      enabled: true
+      recent-turns-verbatim: 4
+      summary-max-chars: 1200
+    # 会话级检索缓存（Redis，多副本共享）：同主题追问复用上一轮命中文档，新话题/切题自动失效
+    retrieval-cache:
+      enabled: true
+      ttl-seconds: 600
+    # 附件驱动知识库检索 query（用户上传附件时融合 OCR/文档摘录进 ES 检索）
+    attachment-retrieval:
+      enabled: true
+      snippet-max-chars: 800
+      total-query-max-chars: 1500
+      scan-max-chars: 12000
+      max-attachments-for-query: 3
+      generic-query-prioritize-attachment: true
+      include-file-name: true
+      skip-retrieval-cache-when-attachments: true
+      skip-working-set-when-attachments: true
+      web-search-use-attachment-snippet: false
+    # 按 token 估算的上下文硬上限（0=仅用 maxContextChars 字符控制）
+    max-context-tokens: 0
+    chars-per-token-cjk: 1.6
+    chars-per-token-latin: 4.0
+
+# 文档处理统一调度器（若非默认值才需显式配置，否则省略走代码默认）
+doc:
+  process:
+    # 全局并发上限（多实例 Redis 原子计数）
+    max-concurrency: 4
+    # 扫描间隔（毫秒）
+    scan-interval-ms: 15000
+    # 单文档 Redis 执行锁 TTL（秒）；Pod 崩溃后超时被其它实例回收续跑。
+    # 须 > processing-timeout-seconds：否则看门狗先放槽位后锁到期，慢而成功的原 worker 未收尾就被重领取，造成重复处理。
+    # 2026-09-03 从 900 提到 7200：扫描版教材 PDF 打 OCR 真实耗时动辄数十分钟，原 15min 锁在原线程未收尾时就到期，
+    # 导致调度器对同一文档重复派发、卡死循环处理不完（livelock）。锁须 > 真实处理时长。
+    lock-ttl-seconds: 7200
+    # 单文档处理硬超时（秒，自派发起）：超过仍未完成即由看门狗强制释放 in-flight 槽位，
+    # 防止外部调用慢/挂起把全局并发占满、调度器整夜停死。只归还槽位、不打断线程不改状态，
+    # 原 worker 自行收尾。建议 < lock-ttl-seconds 以先于锁回收触发。
+    # 2026-09-03 从 600 提到 3600：慢而合法的长 OCR 不再 10min 就被看门狗摘除槽位而反复重派（配合 lock-ttl 提法根治 livelock）。
+    processing-timeout-seconds: 3600
+  chat:
+    api-url: ${DOC_CHAT_API_URL:}
+    api-key: ${DOC_CHAT_API_KEY:}
+    model-name: ${DOC_CHAT_MODEL_NAME:}
+
+file:
+  download-url: ${FILE_DOWNLOAD_URL:}
+  dify:
+    url: ${FILE_DIFY_URL:}
+    token: ${FILE_DIFY_TOKEN:}
+  pdf:
+    url: ${FILE_PDF_URL:}
+  office:
+    url: ${FILE_OFFICE_URL:}
+
+# 飞书 WebSocket 多实例租约（K8s 多副本时同一渠道仅一个 Pod 建连）
+feishu:
+  ws:
+    lease-seconds: 60
+    lease-renew-interval-ms: 20000
+
+# 批量评测问答
+batch-qa:
+  max-questions: 500
+  # 单题执行超时（秒）；超过后中断该题并标记 timeout，可随后重试失败项
+  item-timeout-seconds: 600
+
+arthas:
+  # Telnet 连接端口，用于通过 Telnet 客户端连接 Arthas -1
+  telnet-port: 3658
+  # HTTP 服务端口，用于通过浏览器访问 Arthas Web Console -1
+  http-port: 8563
+  mcpEndpoint: /mcp

@@ -1,0 +1,7 @@
+# 本地开发专用配置（不与线上共用 Redis 的 db9，避免本地实例抢到 doc:process 调度租约）
+# 本地启动时叠加此 profile：mvn spring-boot:run -Dspring-boot.run.profiles=druid,dev
+spring:
+  data:
+    redis:
+      # 本地开发用独立的 Redis 库
+      database: 0

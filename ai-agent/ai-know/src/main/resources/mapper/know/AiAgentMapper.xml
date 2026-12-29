@@ -1,0 +1,164 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.wanji.know.mapper.AiAgentMapper">
+
+    <resultMap type="com.wanji.know.domain.AiAgent" id="AiAgentResult">
+        <result property="id"    column="id"    />
+        <result property="name"    column="name"    />
+        <result property="knowIds"    column="know_ids"    />
+        <result property="uniqueKey"    column="unique_key"    />
+        <result property="url"    column="url"    />
+        <result property="status"    column="status"    />
+        <result property="agentType"    column="agent_type"    />
+        <result property="description"    column="description"    />
+        <result property="logo"    column="logo"    />
+        <result property="createTime"    column="create_time"    />
+        <result property="updateTime"    column="update_time"    />
+        <result property="createBy"    column="create_by"    />
+        <result property="updateBy"    column="update_by"    />
+        <result property="deptId"    column="dept_id"    />
+        <result property="stage"    column="stage"    />
+        <result property="kbVisible"    column="kb_visible"    />
+        <result property="kbDefaultEnabled"    column="kb_default_enabled"    />
+        <result property="taskModeEnabled"    column="task_mode_enabled"    />
+        <result property="sentenceCiteEnabled"    column="sentence_cite_enabled"    />
+        <result property="publishButtonText"    column="publish_button_text"    />
+        <result property="publishButtonUrl"    column="publish_button_url"    />
+        <result property="publishButtonVisible"    column="publish_button_visible"    />
+        <result property="scopeMode"    column="scope_mode"    />
+    </resultMap>
+
+    <sql id="selectAiAgentVo">
+        select id, name, know_ids, unique_key, url, status, agent_type, scope_mode, stage, description, logo, create_time, update_time , create_by, update_by, dept_id, kb_visible, kb_default_enabled, task_mode_enabled, sentence_cite_enabled, publish_button_text, publish_button_url, publish_button_visible from ai_agent
+    </sql>
+
+    <select id="selectAiAgentList" parameterType="com.wanji.know.domain.AiAgent" resultMap="AiAgentResult">
+        <include refid="selectAiAgentVo"/>
+        where 1=1
+        and COALESCE(agent_type, 'NORMAL') &lt;&gt; 'GENERAL'
+        <if test="name != null  and name != ''">
+            and name like concat('%', #{name}, '%')
+        </if>
+        <if test="deptId != null">
+            and dept_id = #{deptId}
+        </if>
+        <if test="knowIds != null  and knowIds != ''">
+            and know_ids = #{knowIds}
+        </if>
+        <if test="uniqueKey != null  and uniqueKey != ''">
+            and unique_key = #{uniqueKey}
+        </if>
+        <if test="url != null  and url != ''">
+            and url = #{url}
+        </if>
+        <if test="status != null  and status != ''">
+            and status = #{status}
+        </if>
+        <if test="description != null  and description != ''">
+            and description = #{description}
+        </if>
+        <if test="createBy != null  and createBy != ''">
+            and create_by = #{createBy}
+        </if>
+        <!-- 数据范围过滤 -->
+        ${params.dataScope}
+    </select>
+
+    <select id="selectAiAgentById" parameterType="Long" resultMap="AiAgentResult">
+        <include refid="selectAiAgentVo"/>
+        where id = #{id}
+    </select>
+
+    <insert id="insertAiAgent" parameterType="com.wanji.know.domain.AiAgent" useGeneratedKeys="true" keyProperty="id">
+        insert into ai_agent
+        <trim prefix="(" suffix=")" suffixOverrides=",">
+            <if test="name != null">name,</if>
+            <if test="knowIds != null">know_ids,</if>
+            <if test="uniqueKey != null and uniqueKey != ''">unique_key,</if>
+            <if test="url != null">url,</if>
+            <if test="status != null">status,</if>
+            <if test="stage != null">stage,</if>
+            <if test="description != null">description,</if>
+            <if test="logo != null">logo,</if>
+            <if test="createTime != null">create_time,</if>
+            <if test="updateTime != null">update_time,</if>
+            <if test="createBy != null">create_by,</if>
+            <if test="updateBy != null">update_by,</if>
+            <if test="deptId != null">dept_id,</if>
+            <if test="kbVisible != null">kb_visible,</if>
+            <if test="kbDefaultEnabled != null">kb_default_enabled,</if>
+            <if test="taskModeEnabled != null">task_mode_enabled,</if>
+            <if test="sentenceCiteEnabled != null">sentence_cite_enabled,</if>
+            <if test="publishButtonText != null">publish_button_text,</if>
+            <if test="publishButtonUrl != null">publish_button_url,</if>
+            <if test="publishButtonVisible != null">publish_button_visible,</if>
+            <if test="agentType != null and agentType != ''">agent_type,</if>
+            <if test="scopeMode != null and scopeMode != ''">scope_mode,</if>
+        </trim>
+        <trim prefix="values (" suffix=")" suffixOverrides=",">
+            <if test="name != null">#{name},</if>
+            <if test="knowIds != null">#{knowIds},</if>
+            <if test="uniqueKey != null and uniqueKey != ''">#{uniqueKey},</if>
+            <if test="url != null">#{url},</if>
+            <if test="status != null">#{status},</if>
+            <if test="stage != null">#{stage},</if>
+            <if test="description != null">#{description},</if>
+            <if test="logo != null">#{logo},</if>
+            <if test="createTime != null">#{createTime},</if>
+            <if test="updateTime != null">#{updateTime},</if>
+            <if test="createBy != null">#{createBy},</if>
+            <if test="updateBy != null">#{updateBy},</if>
+            <if test="deptId != null">#{deptId},</if>
+            <if test="kbVisible != null">#{kbVisible},</if>
+            <if test="kbDefaultEnabled != null">#{kbDefaultEnabled},</if>
+            <if test="taskModeEnabled != null">#{taskModeEnabled},</if>
+            <if test="sentenceCiteEnabled != null">#{sentenceCiteEnabled},</if>
+            <if test="publishButtonText != null">#{publishButtonText},</if>
+            <if test="publishButtonUrl != null">#{publishButtonUrl},</if>
+            <if test="publishButtonVisible != null">#{publishButtonVisible},</if>
+            <if test="agentType != null and agentType != ''">#{agentType},</if>
+            <if test="scopeMode != null and scopeMode != ''">#{scopeMode},</if>
+        </trim>
+    </insert>
+
+    <update id="updateAiAgent" parameterType="com.wanji.know.domain.AiAgent">
+        update ai_agent
+        <trim prefix="SET" suffixOverrides=",">
+            <if test="name != null">name = #{name},</if>
+            <if test="knowIds != null">know_ids = #{knowIds},</if>
+            <if test="uniqueKey != null and uniqueKey != ''">unique_key = #{uniqueKey},</if>
+            <if test="url != null">url = #{url},</if>
+            <if test="status != null">status = #{status},</if>
+            <if test="stage != null">stage = #{stage},</if>
+            <if test="description != null">description = #{description},</if>
+            <if test="logo != null">logo = #{logo},</if>
+            <if test="createTime != null">create_time = #{createTime},</if>
+            <if test="updateTime != null">update_time = #{updateTime},</if>
+            <if test="createBy != null">create_by = #{createBy},</if>
+            <if test="updateBy != null">update_by = #{updateBy},</if>
+            <if test="deptId != null">dept_id = #{deptId},</if>
+            <if test="kbVisible != null">kb_visible = #{kbVisible},</if>
+            <if test="kbDefaultEnabled != null">kb_default_enabled = #{kbDefaultEnabled},</if>
+            <if test="taskModeEnabled != null">task_mode_enabled = #{taskModeEnabled},</if>
+            <if test="publishButtonText != null">publish_button_text = #{publishButtonText},</if>
+            <if test="publishButtonUrl != null">publish_button_url = #{publishButtonUrl},</if>
+            <if test="publishButtonVisible != null">publish_button_visible = #{publishButtonVisible},</if>
+            <if test="agentType != null and agentType != ''">agent_type = #{agentType},</if>
+            <if test="scopeMode != null and scopeMode != ''">scope_mode = #{scopeMode},</if>
+        </trim>
+        where id = #{id}
+    </update>
+
+    <delete id="deleteAiAgentById" parameterType="Long">
+        delete from ai_agent where id = #{id}
+    </delete>
+
+    <delete id="deleteAiAgentByIds" parameterType="String">
+        delete from ai_agent where id in
+        <foreach item="id" collection="array" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </delete>
+</mapper>

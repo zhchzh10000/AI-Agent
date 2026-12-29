@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.wanji.know.mapper.AiScheduledTaskMapper">
+
+    <resultMap type="com.wanji.know.domain.AiScheduledTask" id="AiScheduledTaskResult">
+        <result property="id" column="id"/>
+        <result property="userId" column="user_id"/>
+        <result property="userKey" column="user_key"/>
+        <result property="agentId" column="agent_id"/>
+        <result property="sessionId" column="session_id"/>
+        <result property="specJson" column="spec_json"/>
+        <result property="state" column="state"/>
+        <result property="mode" column="mode"/>
+        <result property="nextRun" column="next_run"/>
+        <result property="createTime" column="create_time"/>
+        <result property="updateTime" column="update_time"/>
+    </resultMap>
+
+    <sql id="selectAiScheduledTaskVo">
+        select id, user_id, user_key, agent_id, session_id, spec_json, state, mode,
+               next_run, create_time, update_time
+        from ai_scheduled_task
+    </sql>
+
+    <select id="selectByIdForUpdate" resultMap="AiScheduledTaskResult">
+        <include refid="selectAiScheduledTaskVo"/>
+        where id = #{id}
+        for update
+    </select>
+
+    <select id="selectDueTaskIds" resultType="long">
+        select t.id
+        from ai_scheduled_task t
+        where t.state = 'enabled'
+          and t.next_run is not null
+          and t.next_run &lt;= #{now}
+          and not exists (
+              select 1
+              from ai_scheduled_task_run r
+              where r.task_id = t.id
+                and r.state = 'running'
+          )
+        order by t.next_run, t.id
+        limit #{limit}
+    </select>
+
+    <select id="countByUserNonDeleted" resultType="int">
+        select count(*)
+        from ai_scheduled_task
+        where user_id = #{userId}
+          and state &lt;&gt; 'deleted'
+    </select>
+
+    <select id="countEnabledByUser" resultType="int">
+        select count(*)
+        from ai_scheduled_task
+        where user_id = #{userId}
+          and state = 'enabled'
+    </select>
+
+    <select id="countWorkEnabledByUser" resultType="int">
+        select count(*)
+        from ai_scheduled_task
+        where user_id = #{userId}
+          and state = 'enabled'
+          and mode = 'work'
+    </select>
+
+    <select id="lockUserRow" resultType="long">
+        select user_id
+        from sys_user
+        where user_id = #{userId}
+        for update
+    </select>
+
+</mapper>

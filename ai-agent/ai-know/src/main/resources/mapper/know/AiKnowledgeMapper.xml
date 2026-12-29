@@ -1,0 +1,148 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.wanji.know.mapper.AiKnowledgeMapper">
+    <resultMap id="BaseResultMap" type="com.wanji.know.domain.AiKnowledge">
+        <!--@mbg.generated-->
+        <!--@Table ai_knowledge-->
+        <id column="id" jdbcType="BIGINT" property="id"/>
+        <result column="parent_id" jdbcType="BIGINT" property="parentId"/>
+        <result column="name" jdbcType="VARCHAR" property="name"/>
+        <result column="description" jdbcType="LONGVARCHAR" property="description"/>
+        <result column="level" jdbcType="TINYINT" property="level"/>
+        <result column="dept_id" jdbcType="BIGINT" property="deptId"/>
+        <result column="shared" jdbcType="TINYINT" property="shared"/>
+        <result column="dept_name" jdbcType="VARCHAR" property="deptName"/>
+        <result column="create_time" jdbcType="TIMESTAMP" property="createTime"/>
+        <result column="update_time" jdbcType="TIMESTAMP" property="updateTime"/>
+        <result column="create_by" jdbcType="VARCHAR" property="createBy"/>
+        <result column="update_by" jdbcType="VARCHAR" property="updateBy"/>
+        <result column="deleted" jdbcType="BIGINT" property="deleted"/>
+    </resultMap>
+    <sql id="Base_Column_List">
+        <!--@mbg.generated-->
+        id,
+        parent_id,
+        `name`,
+        description,
+        `level`,
+        dept_id,
+        shared,
+        create_time,
+        update_time,
+        create_by,
+        update_by,
+        deleted
+    </sql>
+
+    <select id="selectAiKnowledgeList" resultMap="BaseResultMap">
+        select k.id, k.parent_id, k.name, k.description, k.level, k.dept_id, k.shared,
+               k.create_time, k.update_time, k.create_by, k.update_by, k.deleted
+        from ai_knowledge k
+        <where>
+            <if test="name != null and name != ''">
+                and k.name like concat('%', #{name}, '%')
+            </if>
+            <if test="deptId != null">
+                and k.dept_id = #{deptId}
+            </if>
+            <if test="level != null">
+                and k.level = #{level}
+            </if>
+            <!-- 数据范围过滤 -->
+            ${params.dataScope}
+        </where>
+        <choose>
+            <when test="params != null and params.orderByColumn == 'update_time' and params.isAsc == 'asc'">order by k.update_time asc</when>
+            <when test="params != null and params.orderByColumn == 'update_time' and params.isAsc == 'desc'">order by k.update_time desc</when>
+            <when test="params != null and params.orderByColumn == 'create_time' and params.isAsc == 'asc'">order by k.create_time asc</when>
+            <when test="params != null and params.orderByColumn == 'create_time' and params.isAsc == 'desc'">order by k.create_time desc</when>
+            <otherwise>order by k.create_time desc</otherwise>
+        </choose>
+    </select>
+
+    <!-- 批量查询各一级知识库下的可用文档数（enabled 且无待审核记录） -->
+    <select id="countEnabledDocsByParentIds" resultType="map">
+        SELECT k.parent_id AS parent_id, COUNT(d.id) AS doc_count
+        FROM ai_knowledge k
+        INNER JOIN ai_documents d ON d.knowledge_id = k.id AND d.deleted = 0 AND d.status = 'enabled'
+            AND NOT EXISTS (
+                SELECT 1 FROM ai_document_audit a
+                WHERE a.document_id = d.id AND a.result = 'pending'
+            )
+        WHERE k.deleted = 0 AND k.level = 2
+        <if test="parentIds != null and parentIds.size() > 0">
+            AND k.parent_id IN
+            <foreach collection="parentIds" item="id" open="(" separator="," close=")">
+                #{id}
+            </foreach>
+        </if>
+        GROUP BY k.parent_id
+    </select>
+
+    <select id="selectSharedKnowledgeIndex" resultMap="BaseResultMap">
+        SELECT DISTINCT p.id, p.parent_id, p.name, p.description, p.level, p.dept_id, p.shared,
+               p.create_time, p.update_time, p.create_by, p.update_by, p.deleted,
+               sd.dept_name AS dept_name
+        FROM ai_knowledge p
+        INNER JOIN ai_knowledge c ON c.parent_id = p.id AND c.level = 2 AND c.shared = 1 AND c.deleted = 0
+        LEFT JOIN sys_dept sd ON sd.dept_id = p.dept_id AND sd.del_flag = '0'
+        WHERE p.deleted = 0 AND p.level = 1
+        <choose>
+            <when test="currentDeptId != null">
+            AND p.dept_id != #{currentDeptId}
+            AND (
+                NOT EXISTS (SELECT 1 FROM ai_knowledge_share_dept sd0 WHERE sd0.knowledge_id = c.id)
+                OR EXISTS (
+                    SELECT 1 FROM ai_knowledge_share_dept sd1
+                    WHERE sd1.knowledge_id = c.id AND sd1.dept_id = #{currentDeptId}
+                )
+            )
+            </when>
+            <otherwise>
+            AND 1 = 0
+            </otherwise>
+        </choose>
+        <if test="name != null and name != ''">
+            AND p.name LIKE concat('%', #{name}, '%')
+        </if>
+        <if test="ownerDeptId != null">
+            AND p.dept_id = #{ownerDeptId}
+        </if>
+        <choose>
+            <when test="orderByColumn == 'update_time' and isAsc == 'asc'">ORDER BY p.update_time ASC</when>
+            <when test="orderByColumn == 'update_time' and isAsc == 'desc'">ORDER BY p.update_time DESC</when>
+            <when test="orderByColumn == 'create_time' and isAsc == 'asc'">ORDER BY p.create_time ASC</when>
+            <when test="orderByColumn == 'create_time' and isAsc == 'desc'">ORDER BY p.create_time DESC</when>
+            <otherwise>ORDER BY p.update_time DESC</otherwise>
+        </choose>
+    </select>
+
+    <select id="countSharedDocsByParentIds" resultType="map">
+        SELECT c.parent_id AS parent_id, COUNT(d.id) AS doc_count
+        FROM ai_knowledge c
+        INNER JOIN ai_documents d ON d.knowledge_id = c.id AND d.deleted = 0 AND d.status = 'enabled'
+            AND NOT EXISTS (
+                SELECT 1 FROM ai_document_audit a
+                WHERE a.document_id = d.id AND a.result = 'pending'
+            )
+        WHERE c.deleted = 0
+          AND c.level = 2
+          AND c.shared = 1
+        <if test="parentIds != null and parentIds.size() > 0">
+            AND c.parent_id IN
+            <foreach collection="parentIds" item="id" open="(" separator="," close=")">
+                #{id}
+            </foreach>
+        </if>
+        <if test="currentDeptId != null">
+            AND (
+                NOT EXISTS (SELECT 1 FROM ai_knowledge_share_dept sd0 WHERE sd0.knowledge_id = c.id)
+                OR EXISTS (
+                    SELECT 1 FROM ai_knowledge_share_dept sd1
+                    WHERE sd1.knowledge_id = c.id AND sd1.dept_id = #{currentDeptId}
+                )
+            )
+        </if>
+        GROUP BY c.parent_id
+    </select>
+</mapper>

@@ -1,0 +1,163 @@
+# ai-agent 离线运行 Compose
+#
+# 本文件不包含 build 配置，只使用预先导入的本地镜像。
+# 镜像导入：scripts/load-images.sh
+# 启停：scripts/up.sh / scripts/down.sh
+#
+# 运行前必须存在 .env；可先执行 scripts/init-env.sh 生成。
+
+name: ai-agent
+
+services:
+  mysql:
+    image: mysql:8.0
+    pull_policy: never
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:?请在 .env 中设置 DB_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${DB_NAME:-ai_agent}
+      MYSQL_USER: ${DB_USERNAME:-ai_agent}
+      MYSQL_PASSWORD: ${DB_PASSWORD:?请在 .env 中设置 DB_PASSWORD}
+      TZ: Asia/Shanghai
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_general_ci
+      - --default-time-zone=+08:00
+    volumes:
+      - mysql-data:/var/lib/mysql
+      - ./init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u\"$$MYSQL_USER\" -p\"$$MYSQL_PASSWORD\" --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 40s
+    restart: unless-stopped
+
+  redis:
+    image: redis:7-alpine
+    pull_policy: never
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?请在 .env 中设置 REDIS_PASSWORD}
+      TZ: Asia/Shanghai
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --requirepass
+      - "${REDIS_PASSWORD:?请在 .env 中设置 REDIS_PASSWORD}"
+    volumes:
+      - redis-data:/data
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli --no-auth-warning -a \"$$REDIS_PASSWORD\" ping | grep -q PONG"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 10s
+    restart: unless-stopped
+
+  elasticsearch:
+    image: ai-agent-es:9.2.3-ik
+    pull_policy: never
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      xpack.security.enrollment.enabled: "false"
+      bootstrap.memory_lock: "true"
+      ES_JAVA_OPTS: ${ES_JAVA_OPTS:--Xms1g -Xmx1g}
+      TZ: Asia/Shanghai
+    ulimits:
+      memlock:
+        soft: -1
+        hard: -1
+    volumes:
+      - es-data:/usr/share/elasticsearch/data
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS 'http://127.0.0.1:9200/_cluster/health?wait_for_status=yellow&timeout=5s' >/dev/null || exit 1"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 90s
+    restart: unless-stopped
+
+  executor:
+    # 可选远程沙箱执行器：docker compose --profile sandbox up -d
+    # 需要提前导入 agent-office-executor 和 runner 镜像。
+    profiles: ["sandbox"]
+    image: ${EXECUTOR_IMAGE:-agent-office-executor:latest}
+    pull_policy: never
+    environment:
+      AO_EXECUTOR_RUNTIME: docker
+      AO_EXECUTOR_TOKEN: ${WANJI_AGENT_WORKBENCH_EXECUTOR_TOKEN:-}
+      AO_DOCKER_HOST: unix:///var/run/docker.sock
+      AO_DOCKER_IMAGE: ${EXECUTOR_RUNNER_IMAGE:-ai-agent-runner:latest}
+      AO_DOCKER_NETWORK: ${EXECUTOR_DOCKER_NETWORK:-none}
+      AO_EXECUTOR_MAX_SANDBOXES: ${EXECUTOR_MAX_SANDBOXES:-50}
+      AO_EXECUTOR_IDLE_MINUTES: ${EXECUTOR_IDLE_MINUTES:-60}
+      TZ: Asia/Shanghai
+    volumes:
+      # DockerRuntime 需要创建/exec/删除沙箱容器；生产建议使用 rootless Docker 或 socket proxy
+      - /var/run/docker.sock:/var/run/docker.sock
+    # 执行器以 UID 10001 运行，必须加入宿主机 docker.sock 的组才能访问
+    # 用 stat -c '%g' /var/run/docker.sock 获取实际 GID 后写入 .env
+    group_add:
+      - "${DOCKER_SOCKET_GID:-999}"
+    expose:
+      - "8090"
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/8090'"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+
+  backend:
+    image: ai-agent-backend:latest
+    pull_policy: never
+    env_file:
+      - ${AI_AGENT_ENV_FILE:-.env}
+    environment:
+      WANJI_PROFILE: ${WANJI_PROFILE:-/data/ai-agent/data}
+      TZ: Asia/Shanghai
+      SPRING_DATASOURCE_DRUID_MASTER_URL: ${DB_URL:?请在 .env 中设置 DB_URL}
+      SPRING_DATASOURCE_DRUID_MASTER_USERNAME: ${DB_USERNAME:-ai_agent}
+      SPRING_DATASOURCE_DRUID_MASTER_PASSWORD: ${DB_PASSWORD:?请在 .env 中设置 DB_PASSWORD}
+      SPRING_DATA_REDIS_HOST: ${REDIS_HOST:-redis}
+      SPRING_DATA_REDIS_PORT: ${REDIS_PORT:-6379}
+      SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:?请在 .env 中设置 REDIS_PASSWORD}
+      SPRING_DATA_REDIS_DATABASE: ${REDIS_DATABASE:-0}
+      SPRING_ELASTICSEARCH_URIS: ${ELASTICSEARCH_URIS:-http://elasticsearch:9200}
+      WANJI_AGENT_WORKBENCH_EXTERNAL_SKILLS_DIR: /opt/ai-agent/skills
+      TOKEN_SECRET: ${TOKEN_SECRET:?请在 .env 中设置 TOKEN_SECRET}
+      DRUID_LOGIN_USERNAME: ${DRUID_LOGIN_USERNAME:-wanji}
+      DRUID_LOGIN_PASSWORD: ${DRUID_LOGIN_PASSWORD:?请在 .env 中设置 DRUID_LOGIN_PASSWORD}
+    volumes:
+      - ai-agent-data:/data/ai-agent
+      - ${EXTERNAL_SKILLS_DIR:-./external-skills}:/opt/ai-agent/skills:ro
+    expose:
+      - "8001"
+    shm_size: "1gb"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      elasticsearch:
+        condition: service_healthy
+    restart: unless-stopped
+
+  frontend:
+    image: ai-agent-web:latest
+    pull_policy: never
+    ports:
+      - "127.0.0.1:${WEB_PORT:-8080}:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+volumes:
+  ai-agent-data:
+  mysql-data:
+  redis-data:
+  es-data:

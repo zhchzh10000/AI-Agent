@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.wanji.know.mapper.AiWebSearchDeptConfigMapper">
+
+    <resultMap type="com.wanji.know.domain.AiWebSearchDeptConfig" id="AiWebSearchDeptConfigResult">
+        <id property="id" column="id"/>
+        <result property="deptId" column="dept_id"/>
+        <result property="enabled" column="enabled"/>
+        <result property="monthlyQuotaPerUser" column="monthly_quota_per_user"/>
+    </resultMap>
+
+    <select id="selectByDeptId" resultMap="AiWebSearchDeptConfigResult">
+        SELECT id, dept_id, enabled, monthly_quota_per_user
+        FROM ai_web_search_dept_config
+        WHERE dept_id = #{deptId}
+        LIMIT 1
+    </select>
+</mapper>

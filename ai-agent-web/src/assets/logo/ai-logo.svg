@@ -1,0 +1,19 @@
+<svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="aiGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" style="stop-color:#36B09A"/>
+      <stop offset="100%" style="stop-color:#1890ff"/>
+    </linearGradient>
+  </defs>
+  <!-- 神经网络节点 + 连接线，体现 AI 主题 -->
+  <g stroke="url(#aiGrad)" stroke-width="1.2" fill="none" stroke-linecap="round">
+    <path d="M18 8 L18 14 M18 14 L12 22 M18 14 L24 22 M12 22 L18 28 M24 22 L18 28"/>
+  </g>
+  <g fill="url(#aiGrad)">
+    <circle cx="18" cy="8" r="2.8"/>
+    <circle cx="18" cy="14" r="3.2"/>
+    <circle cx="12" cy="22" r="2.6"/>
+    <circle cx="24" cy="22" r="2.6"/>
+    <circle cx="18" cy="28" r="2.8"/>
+  </g>
+</svg>

@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.wanji.know.mapper.AiChatSessionMapper">
+
+    <resultMap type="com.wanji.know.domain.AiChatSession" id="AiChatSessionResult">
+        <result property="id" column="id" />
+        <result property="agentId" column="agent_id" />
+        <result property="title" column="title" />
+        <result property="sessionKey" column="session_key" />
+        <result property="userKey" column="user_key" />
+        <result property="createBy" column="create_by" />
+        <result property="createTime" column="create_time" />
+        <result property="updateBy" column="update_by" />
+        <result property="updateTime" column="update_time" />
+        <result property="isTop" column="is_top" />
+        <result property="source" column="source" />
+        <result property="generalConfigSnapshotJson" column="general_config_snapshot_json" />
+        <result property="deleted" column="deleted" />
+    </resultMap>
+
+    <select id="selectSessionsByAgentAndUser" parameterType="map" resultMap="AiChatSessionResult">
+        select id, agent_id, title, session_key, user_key, create_by, create_time, update_by, update_time, is_top
+        from ai_chat_session
+        where agent_id = #{agentId}
+          and user_key = #{userKey}
+          and (deleted = 0 or deleted is null)
+        order by is_top desc, update_time desc, create_time desc
+    </select>
+
+    <!-- 通用智能体审计：默认包含软删除会话；来源过滤使用消息级 request_source -->
+    <select id="selectGeneralAuditSessions" resultMap="AiChatSessionResult">
+        select s.id, s.agent_id, s.title, s.session_key, s.user_key, s.source,
+               s.general_config_snapshot_json, s.deleted, s.create_by, s.create_time,
+               s.update_by, s.update_time, s.is_top
+        from ai_chat_session s
+        where s.agent_id = #{agentId}
+        <if test="userKey != null and userKey != ''">
+            and s.user_key = #{userKey}
+        </if>
+        <if test="requestSource != null and requestSource != ''">
+            and exists (
+                select 1 from ai_chat_message m
+                where m.session_id = s.id
+                  and m.request_source = #{requestSource}
+            )
+        </if>
+        <if test="beginTime != null">
+            and s.create_time &gt;= #{beginTime}
+        </if>
+        <if test="endTime != null">
+            and s.create_time &lt; #{endTime}
+        </if>
+        order by s.update_time desc, s.create_time desc
+    </select>
+
+</mapper>

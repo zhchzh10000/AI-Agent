@@ -1,0 +1,56 @@
+######################################################################
+# Build Tools
+
+.gradle
+/build/
+!gradle/wrapper/gradle-wrapper.jar
+
+target/
+!.mvn/wrapper/maven-wrapper.jar
+
+######################################################################
+# IDE
+
+### STS ###
+.apt_generated
+.classpath
+.factorypath
+.project
+.settings
+.springBeans
+
+### IntelliJ IDEA ###
+.idea
+*.iws
+*.iml
+*.ipr
+
+### JRebel ###
+rebel.xml
+
+### NetBeans ###
+nbproject/private/
+build/*
+nbbuild/
+dist/
+nbdist/
+.nb-gradle/
+
+######################################################################
+# Others
+*.log
+*.xml.versionsBackup
+*.swp
+
+# macOS 元数据（外置卷/资源叉生成 ._ 前缀文件，会污染构建产物与仓库）
+._*
+.DS_Store
+
+# 误提交的 Windows 绝对路径目录（如 D:/temp/...）
+[D-D]:/
+
+!*/build/*.java
+!*/build/*.html
+!*/build/*.xml
+.ai-code-tracking.json
+.gstack/

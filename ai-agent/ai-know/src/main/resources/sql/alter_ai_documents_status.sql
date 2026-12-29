@@ -1,0 +1,7 @@
+-- 文档审核流程：ai_documents status 扩展说明
+-- status 字段为 varchar，现有值 enabled/disabled/processing/failed 保持不变
+-- 新增支持：pending（待审核）、rejected（已驳回）
+--
+-- 若当前 status 字段已有 CHECK 约束，需移除或扩展；若无约束则无需 ALTER，仅在代码中约定新值
+--
+-- 文档解析/分块完成后，应写入 status='pending'，并调用 IDocumentAuditService.onDocumentEnteredPending(documentId) 通知部门经理

@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.wanji.know.mapper.AiScheduledTaskProposalMapper">
+
+    <resultMap type="com.wanji.know.domain.AiScheduledTaskProposal" id="AiScheduledTaskProposalResult">
+        <result property="id" column="id"/>
+        <result property="userId" column="user_id"/>
+        <result property="userKey" column="user_key"/>
+        <result property="agentId" column="agent_id"/>
+        <result property="sessionId" column="session_id"/>
+        <result property="messageId" column="message_id"/>
+        <result property="specJson" column="spec_json"/>
+        <result property="state" column="state"/>
+        <result property="taskId" column="task_id"/>
+        <result property="expireAt" column="expire_at"/>
+        <result property="createTime" column="create_time"/>
+        <result property="updateTime" column="update_time"/>
+    </resultMap>
+
+    <sql id="selectProposalVo">
+        select id, user_id, user_key, agent_id, session_id, message_id, spec_json,
+               state, task_id, expire_at, create_time, update_time
+        from ai_scheduled_task_proposal
+    </sql>
+
+    <select id="selectByIdForUpdate" resultMap="AiScheduledTaskProposalResult">
+        <include refid="selectProposalVo"/>
+        where id = #{id}
+        for update
+    </select>
+
+    <select id="countPendingByUser" resultType="int">
+        select count(*)
+        from ai_scheduled_task_proposal
+        where user_id = #{userId}
+          and state = 'pending'
+          and expire_at &gt; #{now}
+    </select>
+
+    <update id="expirePendingBySession">
+        update ai_scheduled_task_proposal
+        set state = 'expired',
+            update_time = #{now}
+        where user_id = #{userId}
+          and session_id = #{sessionId}
+          and state = 'pending'
+          and expire_at &lt;= #{now}
+    </update>
+
+    <select id="selectPageBySession" resultMap="AiScheduledTaskProposalResult">
+        <include refid="selectProposalVo"/>
+        where user_id = #{userId}
+          and session_id = #{sessionId}
+        <if test="beforeId != null">
+          and id &lt; #{beforeId}
+        </if>
+        order by id desc
+        limit #{limit}
+    </select>
+
+    <update id="confirm">
+        update ai_scheduled_task_proposal
+        set state = 'confirmed',
+            task_id = #{taskId},
+            update_time = #{now}
+        where id = #{id}
+          and user_id = #{userId}
+          and state = 'pending'
+    </update>
+
+    <update id="cancel">
+        update ai_scheduled_task_proposal
+        set state = 'cancelled',
+            update_time = #{now}
+        where id = #{id}
+          and user_id = #{userId}
+          and state = 'pending'
+    </update>
+
+    <update id="expireById">
+        update ai_scheduled_task_proposal
+        set state = 'expired',
+            update_time = #{now}
+        where id = #{id}
+          and user_id = #{userId}
+          and state = 'pending'
+          and expire_at &lt;= #{now}
+    </update>
+
+    <update id="expirePendingByCondition">
+        update ai_scheduled_task_proposal
+        set state = 'expired',
+            update_time = #{now}
+        where state = 'pending'
+          and expire_at &lt;= #{now}
+        order by expire_at, id
+        limit #{limit}
+    </update>
+
+    <select id="selectTerminalCleanupIds" resultType="long">
+        select id
+        from ai_scheduled_task_proposal
+        where state in ('cancelled', 'expired')
+          and expire_at &lt; #{cutoff}
+        order by expire_at, id
+        limit #{limit}
+    </select>
+
+    <delete id="deleteByIds">
+        delete from ai_scheduled_task_proposal
+        where id in
+        <foreach collection="ids" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+    </delete>
+
+</mapper>

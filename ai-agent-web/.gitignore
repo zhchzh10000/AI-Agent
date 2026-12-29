@@ -1,0 +1,31 @@
+.DS_Store
+# macOS AppleDouble 元数据文件（._ 开头）
+._*
+**/._*
+# 误入仓库的 Windows 风格错误路径（src/D:/...）
+src/D:/
+node_modules/
+dist/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+**/*.log
+
+tests/**/coverage/
+tests/e2e/reports
+selenium-debug.log
+
+# Editor directories and files
+.idea
+.vscode
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.local
+
+yarn.lock
+.gstack/
+
+# 本地打包产物
+*.zip

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.wanji.know.mapper.AiAgentSuggestionFeedbackMapper">
+
+    <insert id="insertFeedback" useGeneratedKeys="true" keyProperty="id">
+        INSERT INTO ai_agent_suggestion_feedback
+        (agent_id, user_key, user_name, preset_type, content, create_time)
+        VALUES
+        (#{agentId}, #{userKey}, #{userName}, #{presetType}, #{content}, NOW())
+    </insert>
+
+    <select id="listByAgentAndUser" resultType="com.wanji.know.domain.AiAgentSuggestionFeedback">
+        SELECT id, agent_id AS agentId, user_key AS userKey, user_name AS userName,
+               preset_type AS presetType, content, create_time AS createTime
+        FROM ai_agent_suggestion_feedback
+        WHERE agent_id = #{agentId} AND user_key = #{userKey}
+        ORDER BY create_time DESC, id DESC
+        LIMIT #{limit}
+    </select>
+</mapper>

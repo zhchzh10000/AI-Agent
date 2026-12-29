@@ -1,0 +1,136 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper
+        PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN"
+        "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.wanji.know.mapper.AiScheduledTaskRunMapper">
+
+    <resultMap type="com.wanji.know.domain.AiScheduledTaskRun" id="AiScheduledTaskRunResult">
+        <result property="id" column="id"/>
+        <result property="taskId" column="task_id"/>
+        <result property="triggerKind" column="trigger_kind"/>
+        <result property="scheduledAt" column="scheduled_at"/>
+        <result property="startedAt" column="started_at"/>
+        <result property="endedAt" column="ended_at"/>
+        <result property="state" column="state"/>
+        <result property="mode" column="mode"/>
+        <result property="specJson" column="spec_json"/>
+        <result property="chatTaskId" column="chat_task_id"/>
+        <result property="workbenchRunId" column="workbench_run_id"/>
+        <result property="messageId" column="message_id"/>
+        <result property="progress" column="progress"/>
+        <result property="errorText" column="error_text"/>
+        <result property="unread" column="unread"/>
+    </resultMap>
+
+    <resultMap type="com.wanji.know.dto.response.ScheduleTaskRunBrief" id="ScheduleTaskRunBriefResult">
+        <result property="taskId" column="task_id"/>
+        <result property="runId" column="run_id"/>
+        <result property="state" column="state"/>
+        <result property="startedAt" column="started_at"/>
+        <result property="errorText" column="error_text"/>
+    </resultMap>
+
+    <resultMap type="com.wanji.know.dto.response.ScheduleTaskUnreadCount" id="ScheduleTaskUnreadCountResult">
+        <result property="taskId" column="task_id"/>
+        <result property="cnt" column="cnt"/>
+    </resultMap>
+
+    <select id="countRunning" resultType="int">
+        select count(*)
+        from ai_scheduled_task_run
+        where task_id = #{taskId}
+          and state = 'running'
+    </select>
+
+    <update id="bindChatTaskId">
+        update ai_scheduled_task_run
+        set chat_task_id = #{chatTaskId}
+        where id = #{runId}
+          and state = 'running'
+          and chat_task_id is null
+    </update>
+
+    <update id="bindWorkbenchRunId">
+        update ai_scheduled_task_run
+        set workbench_run_id = #{workbenchRunId}
+        where id = #{runId}
+          and state = 'running'
+          and workbench_run_id is null
+    </update>
+
+    <update id="updateProgress">
+        update ai_scheduled_task_run
+        set progress = #{progress}
+        where id = #{runId}
+          and state = 'running'
+    </update>
+
+    <select id="selectRunningProgress" resultType="string">
+        select progress
+        from ai_scheduled_task_run
+        where task_id = #{taskId}
+          and state = 'running'
+        order by id desc
+        limit 1
+    </select>
+
+    <update id="recoverStale">
+        update ai_scheduled_task_run r
+        left join ai_chat_task t on t.id = r.chat_task_id
+        set r.state = 'failed',
+            r.ended_at = #{now},
+            r.progress = null,
+            r.unread = 1,
+            r.error_text = #{timeoutText},
+            t.status = case when t.status = 'running' then 'aborted' else t.status end
+        where r.state = 'running'
+          and r.started_at &lt; #{threshold}
+          and r.mode = #{mode}
+    </update>
+
+    <update id="finish">
+        update ai_scheduled_task_run
+        set state = #{state},
+            ended_at = #{now},
+            message_id = #{messageId},
+            progress = null,
+            unread = 1,
+            error_text = #{errorText}
+        where id = #{runId}
+          and state = 'running'
+    </update>
+
+    <update id="markRead">
+        update ai_scheduled_task_run
+        set unread = 0
+        where task_id = #{taskId}
+          and id &lt;= #{through}
+          and unread = 1
+    </update>
+
+    <select id="selectLatestRunsByTaskIds" resultMap="ScheduleTaskRunBriefResult">
+        select r.task_id, r.id as run_id, r.state, r.started_at, r.error_text
+        from ai_scheduled_task_run r
+        join (
+            select task_id, max(id) as max_id
+            from ai_scheduled_task_run
+            where task_id in
+            <foreach collection="taskIds" item="id" open="(" separator="," close=")">
+                #{id}
+            </foreach>
+            group by task_id
+        ) x on r.id = x.max_id
+    </select>
+
+    <select id="selectUnreadCounts" resultMap="ScheduleTaskUnreadCountResult">
+        select task_id, count(*) as cnt
+        from ai_scheduled_task_run
+        where task_id in
+        <foreach collection="taskIds" item="id" open="(" separator="," close=")">
+            #{id}
+        </foreach>
+          and unread = 1
+        group by task_id
+    </select>
+
+</mapper>

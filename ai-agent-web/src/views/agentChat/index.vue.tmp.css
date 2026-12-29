@@ -1,0 +1,56 @@
+
+.suggestion-feedback-body {
+  display: flex;
+  flex-direction: column;
+  height: 420px;
+}
+.suggestion-feedback-form {
+  flex-shrink: 0;
+  padding-bottom: 12px;
+  border-bottom: 1px solid #e5e7eb;
+}
+.suggestion-feedback-label {
+  font-size: 13px;
+  color: #374151;
+  margin: 8px 0 6px;
+  font-weight: 500;
+}
+.suggestion-feedback-radios {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+.suggestion-feedback-history {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  padding-top: 8px;
+}
+.suggestion-feedback-history-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.suggestion-feedback-empty {
+  color: #9ca3af;
+  font-size: 13px;
+  text-align: center;
+  padding: 24px 0;
+}
+.suggestion-feedback-history-item {
+  padding: 8px 0;
+  border-bottom: 1px solid #f3f4f6;
+}
+.suggestion-feedback-history-time {
+  font-size: 12px;
+  color: #9ca3af;
+  margin-bottom: 2px;
+}
+.suggestion-feedback-history-text {
+  font-size: 13px;
+  color: #111827;
+  line-height: 1.45;
+  word-break: break-word;
+}
